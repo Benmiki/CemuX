@@ -12,6 +12,29 @@
 #include "Cafe/HW/Latte/Renderer/Renderer.h"
 #include "Cafe/CafeSystem.h"
 #include "config/ActiveSettings.h"
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+#include "LiveDrcInput.h"
+#include "LinkButtons.h"
+#endif
+
+bool VPADController::is_home_down() const
+{
+	if (is_mapping_down(kButtonId_Home)) return true;
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	if (m_player_index == 0)
+	{
+		std::shared_lock lock(m_mutex);
+		if (std::any_of(m_controllers.begin(), m_controllers.end(), [](const auto& c) {
+			return c->api() == InputAPI::GamePadLink;
+		}))
+		{
+			const auto sample = gamepad::live_input::ReadRemote();
+			return sample && (sample->link_buttons & gamepad::link_buttons::Bit(gamepad::link_buttons::DigitalHome));
+		}
+	}
+#endif
+	return false;
+}
 
 enum ControllerVPADMapping2 : uint32
 {
@@ -405,7 +428,6 @@ void VPADController::update_touch(VPADStatus_t& status)
 	status.tpData.x = (uint16)m_last_touch_position.x;
 	status.tpData.y = (uint16)m_last_touch_position.y;
 
-	auto& instance = InputManager::instance();
 	bool pad_view;
 	if (has_position())
 	{
@@ -418,7 +440,7 @@ void VPADController::update_touch(VPADStatus_t& status)
 
 		m_last_touch_position = glm::ivec2{status.tpData.x, status.tpData.y};
 	}
-	else if (const auto left_mouse = instance.get_left_down_mouse_info(&pad_view))
+	else if (const auto left_mouse = InputManager::instance().get_left_down_mouse_info(&pad_view))
 	{
 		glm::ivec2 image_pos, image_size;
 		LatteRenderTarget_getScreenImageArea(&image_pos.x, &image_pos.y, &image_size.x, &image_size.y, nullptr, nullptr, pad_view);
@@ -888,6 +910,23 @@ bool VPADController::set_default_mapping(const std::shared_ptr<ControllerBase>& 
 		
 		break;
 	}
+	case InputAPI::GamePadLink:
+		mapping = {
+			{kButtonId_A, kButton1}, {kButtonId_B, kButton0},
+			{kButtonId_X, kButton3}, {kButtonId_Y, kButton2},
+			{kButtonId_L, kButton4}, {kButtonId_R, kButton5},
+			{kButtonId_ZL, kButton6}, {kButtonId_ZR, kButton7},
+			{kButtonId_Plus, kButton8}, {kButtonId_Minus, kButton9},
+			{kButtonId_Up, kButton10}, {kButtonId_Down, kButton11},
+			{kButtonId_Left, kButton12}, {kButtonId_Right, kButton13},
+			{kButtonId_StickL, kButton14}, {kButtonId_StickR, kButton15},
+			{kButtonId_Home, kButton16},
+			{kButtonId_StickL_Up, kAxisYP}, {kButtonId_StickL_Down, kAxisYN},
+			{kButtonId_StickL_Left, kAxisXN}, {kButtonId_StickL_Right, kAxisXP},
+			{kButtonId_StickR_Up, kRotationYP}, {kButtonId_StickR_Down, kRotationYN},
+			{kButtonId_StickR_Left, kRotationXN}, {kButtonId_StickR_Right, kRotationXP},
+		};
+		break;
 	}
 
 	bool mapping_updated = false;

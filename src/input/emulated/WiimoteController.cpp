@@ -58,7 +58,6 @@ bool WiimoteController::set_default_mapping(const std::shared_ptr<ControllerBase
 	switch (controller->api())
 	{
 	case InputAPI::Wiimote: {
-		const auto sdl_controller = std::static_pointer_cast<NativeWiimoteController>(controller);
 		mapping =
 		{
 			{kButtonId_A, kWiimoteButton_A},

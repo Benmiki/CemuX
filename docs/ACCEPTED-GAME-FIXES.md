@@ -1,5 +1,15 @@
 # Accepted Game Fixes
 
+Update 2026-11-24: version remains 1.2.0. Wii Party U, Mario Party 10 and the
+recent Double Shot ownership/reconnect/native HOME stream corrections are now
+consolidated. Older game-specific source is preserved. The current self-contained
+targeted suite is `tools/test-cemux-regressions.ps1`; the older full historical
+artifact-driven runner mentioned below is not included in this exported tree.
+Native HOME/manual still use supervised helper processes. Clean dependency inputs
+and compiler path mapping are used for the current rebuild, without binary string
+patching. Current release checks and limitations are recorded in provenance and
+WORKLIST.txt; historical checks below are not new gameplay confirmations.
+
 Latest2026-11-08: the verified LAN/IP/passphrase implementation is now merged into
 this GitHub Builds source, including native Tools Host controls. See
 `docs/WIIU-3DS-LAN.txt` for setup and limits. This supersedes the historical

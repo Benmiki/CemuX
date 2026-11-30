@@ -87,7 +87,7 @@ public:
 	bool is_down_down() const override { return is_mapping_down(kButtonId_Down); }
 	bool is_a_down() const override { return is_mapping_down(kButtonId_A); }
 	bool is_b_down() const override { return is_mapping_down(kButtonId_B); }
-	bool is_home_down() const override { return is_mapping_down(kButtonId_Home); }
+	bool is_home_down() const override;
 
 	bool set_default_mapping(const std::shared_ptr<ControllerBase>& controller) override;
 

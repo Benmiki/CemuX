@@ -9,6 +9,9 @@
 #include "input/api/Keyboard/KeyboardController.h"
 #include "input/api/DSU/DSUController.h"
 #include "input/api/GameCube/GameCubeController.h"
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+#include "input/api/GamePadLinkController.h"
+#endif
 
 #if BOOST_OS_WINDOWS
 #include "input/api/XInput/XInputController.h"
@@ -28,6 +31,12 @@ ControllerPtr ControllerFactory::CreateController(InputAPI::Type api, std::strin
 {
 	switch (api)
 	{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	case InputAPI::GamePadLink:
+		if (uuid == "gamepad-link")
+			return std::make_shared<GamePadLinkController>();
+		throw std::invalid_argument("Invalid GamePad Link controller ID");
+#endif
 #if HAS_KEYBOARD
 	case InputAPI::Keyboard:
 		return std::make_shared<KeyboardController>();
@@ -139,6 +148,10 @@ ControllerProviderPtr ControllerFactory::CreateControllerProvider(InputAPI::Type
 {
 	switch (api)
 	{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	case InputAPI::GamePadLink:
+		return std::make_shared<GamePadLinkProvider>();
+#endif
 #if HAS_KEYBOARD
 	case InputAPI::Keyboard:
 		return std::make_shared<KeyboardControllerProvider>();

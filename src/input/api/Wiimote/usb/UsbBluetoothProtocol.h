@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace UsbBluetooth {
@@ -22,6 +23,11 @@ inline Address ReadAddress(std::span<const std::uint8_t> b, size_t p) {
 }
 inline bool IsWiiName(std::string_view name) {
     return name == "Nintendo RVL-CNT-01" || name == "Nintendo RVL-CNT-01-TR";
+}
+inline std::string CanonicalWiiName(std::string_view name) {
+    if (IsWiiName(name)) return std::string(name);
+    if (name.find("RVL-CNT-01") == std::string_view::npos || name.find("RVL-CNT-01-UC") != std::string_view::npos) return {};
+    return name.find("RVL-CNT-01-TR") != std::string_view::npos ? "Nintendo RVL-CNT-01-TR" : "Nintendo RVL-CNT-01";
 }
 inline bool IsDedicatedAdapter(std::uint16_t vid, std::uint16_t pid) {
     return vid == 0x0b05 && pid == 0x1d70;
@@ -40,6 +46,7 @@ struct Remote {
     Channel control, interrupt;
     bool connecting = false;
     bool authenticated = false, authenticating = false, bonded = false, incoming = false;
+    bool keyRejected = false, altPin = false;
     std::uint64_t progress{};
     Bytes assembly;
     std::deque<Bytes> reports;
@@ -58,6 +65,7 @@ public:
     void Start(std::uint64_t now) {
         m_now = now; m_ready = false; m_error.clear(); m_commands.clear(); m_acl.clear();
         m_pending = 0; m_credits = 1; m_inquiry = false; m_nextInquiry = now;
+        m_pendingRemote.reset();
         m_inquiryCancel = false; m_closing = false; m_audioUntil = m_syncUntil = 0;
         m_remotes.clear(); m_keys.clear(); m_bondRevision = 0;
         m_rejectedNames.clear();
@@ -83,11 +91,11 @@ public:
         const bool allowInquiry = connected < MaxRemotes && (now < m_syncUntil || now >= m_audioUntil);
         if (!allowInquiry) CancelInquiry();
         if (m_ready && allowInquiry && !connecting && !m_inquiry && now >= m_nextInquiry && connected < MaxRemotes && !m_pending && m_commands.empty()) {
-            Command(0x0401, {0x33, 0x8b, 0x9e, 1, 0});
+            Command(0x0401, {0x33, 0x8b, 0x9e, static_cast<std::uint8_t>(now < m_syncUntil ? 4 : 1), 0});
             m_inquiry = true; m_nextInquiry = now + 5000;
         }
     }
-    void RequestSync() { m_nextInquiry = m_now; m_syncUntil = m_now + 20000; }
+    void RequestSync() { m_nextInquiry = m_now; m_syncUntil = m_now + 30000; }
     bool Ready() const { return m_ready && !m_closing && m_error.empty(); }
     void BeginShutdown() {
         if (m_closing) return;
@@ -148,6 +156,10 @@ public:
         if (!m_error.empty() || m_pending || !m_credits || m_commands.empty()) return {};
         auto b = std::move(m_commands.front()); m_commands.pop_front();
         m_pending = Read16(b, 0); --m_credits; m_deadline = m_now + 2000;
+        m_pendingRemote.reset();
+        if (IsAddressCommand(m_pending) && b.size() >= 9) m_pendingRemote = ReadAddress(b, 3);
+        else if ((m_pending == 0x0406 || m_pending == 0x0411) && b.size() >= 5)
+            if (const auto* r = ByHandle(Read16(b, 3))) m_pendingRemote = r->address;
         return b;
     }
     std::optional<Bytes> TakeAcl(std::uint64_t nowUs=0) {
@@ -197,6 +209,7 @@ public:
             m_pending = 0;
             if (p[3]) {
                 if (op == 0x0402) { m_inquiry = false; m_inquiryCancel=false; return; }
+                if (LinkFailed(op)) return;
                 Fail("Bluetooth controller rejected an HCI command; firmware compatibility is unverified"); return;
             }
             Initialized(op, p.subspan(3)); return;
@@ -208,7 +221,7 @@ public:
             m_pending = 0;
             if (p[0]) {
                 if (op == 0x0401) { m_inquiry = false; m_nextInquiry = m_now + 3000; }
-                else if (op == 0x0405 || op == 0x0419) { for (auto& r : m_remotes) if (r.handle == 0xffff) r.connecting = false; }
+                else if (LinkFailed(op)) {}
                 else Fail("Bluetooth controller rejected connection setup");
             }
             return;
@@ -219,9 +232,17 @@ public:
         if (event == 0x03) { Connected(p); return; }
         if (event == 0x04) {
             if (p.size() < 10) { ++m_malformed; return; }
+            if (!m_ready) return;
             const auto a = ReadAddress(p, 0); auto* r = ByAddress(a);
+            const unsigned cod = unsigned(p[6]) | (unsigned(p[7]) << 8) | (unsigned(p[8]) << 16);
+            if (!m_closing && !r && p[9] == 1 && (cod & 0x1f00) == 0x0500 && !m_rejectedNames.contains(a)) {
+                auto reusable = std::find_if(m_remotes.begin(), m_remotes.end(), [](const auto& c) { return c.handle == 0xffff && !c.connecting && !c.bonded; });
+                if (reusable != m_remotes.end()) { m_keys.erase(reusable->address); *reusable = Remote{}; r = &*reusable; }
+                else if (m_remotes.size() < MaxRemotes) { m_remotes.emplace_back(); r = &m_remotes.back(); }
+                if (r) { r->address = a; r->classOfDevice = cod; }
+            }
             Bytes data(a.begin(), a.end());
-            if (!m_closing && r && IsWiiName(r->name) && p[9] == 1) {
+            if (!m_closing && r && (IsWiiName(r->name) || r->name.empty()) && p[9] == 1) {
                 r->incoming=true;r->connecting=true;r->progress=m_now;CancelInquiry();m_nextInquiry=std::max(m_nextInquiry,m_now+5000);
                 data.push_back(0);Command(0x0409,data);
             }
@@ -253,7 +274,10 @@ public:
             if (p.size() != 6 || !ByAddress(ReadAddress(p, 0))) { ++m_malformed; return; }
             const auto a = ReadAddress(p, 0); Bytes data(a.begin(), a.end());
             if (event == 0x16) {
-                data.push_back(6); data.insert(data.end(), m_local.begin(), m_local.end()); data.resize(23, 0);
+                const auto* remote = ByAddress(a);
+                if (!remote || !IsWiiName(remote->name)) { Command(0x040e, data); return; }
+                const auto& pin = remote->altPin ? a : m_local;
+                data.push_back(6); data.insert(data.end(), pin.begin(), pin.end()); data.resize(23, 0);
                 Command(0x040d, data);
             } else if (const auto it = m_keys.find(a); it != m_keys.end()) {
                 data.insert(data.end(), it->second.begin(), it->second.end()); Command(0x040b, data);
@@ -263,16 +287,27 @@ public:
         if (event == 0x18) {
             if (p.size() != 23) { ++m_malformed; return; }
             const auto a = ReadAddress(p, 0);
-            if (ByAddress(a) && p[22]==0) { std::array<std::uint8_t, 16> key{}; std::copy_n(p.begin() + 6, 16, key.begin()); m_keys[a] = key; ++m_bondRevision; }
+            const auto* remote = ByAddress(a);
+            if (remote && IsWiiName(remote->name) && (p[22]==0 || p[22]==4 || p[22]==5 || p[22]==6)) {
+                std::array<std::uint8_t, 16> key{}; std::copy_n(p.begin() + 6, 16, key.begin()); m_keys[a] = key; ++m_bondRevision;
+            }
             return;
         }
         if (event == 0x06) {
             if (p.size() != 3) { ++m_malformed; return; }
             if (auto* r = ByHandle(Read16(p, 1))) {
                 r->authenticating=false;
-                if (p[0]) Disconnect(*r);
+                if (p[0]) {
+                    // Keep known keys through transient failures. Only rediscovery
+                    // during an explicit sync request may retire a rejected key.
+                    if (p[0] == 0x05 || p[0] == 0x06) {
+                        if (r->bonded) r->keyRejected = true;
+                        else r->altPin = !r->altPin;
+                    }
+                    Disconnect(*r);
+                }
                 else {
-                    r->authenticated=true;r->bonded=true;++m_bondRevision;
+                    r->authenticated=true;r->bonded=true;r->keyRejected=false;++m_bondRevision;
                     if (!r->incoming && !r->control.peer) OpenChannel(*r, r->control, 0x11);
                     else if (!r->incoming && r->control.Ready() && !r->interrupt.peer) OpenChannel(*r, r->interrupt, 0x13);
                 }
@@ -311,6 +346,7 @@ private:
     unsigned m_lastSeenClass{},m_lastNamedClass{},m_lastNameModel{};
     bool m_ready = false, m_inquiry = false, m_inquiryCancel=false, m_closing=false;
     Address m_local{};
+    std::optional<Address> m_pendingRemote;
     std::string m_status = "Disabled", m_error;
     std::vector<Remote> m_remotes;
     std::map<Address, std::array<std::uint8_t, 16>> m_keys;
@@ -318,6 +354,19 @@ private:
     std::deque<Bytes> m_commands;
     std::deque<AclPacket> m_acl;
 
+    static bool IsAddressCommand(std::uint16_t op) {
+        return op == 0x0405 || op == 0x0419 || op == 0x0409 || op == 0x040a ||
+            op == 0x040b || op == 0x040c || op == 0x040d || op == 0x040e;
+    }
+    bool LinkFailed(std::uint16_t op) {
+        if (!IsAddressCommand(op) && op != 0x0406 && op != 0x0411) return false;
+        if (m_pendingRemote) if (auto* r = ByAddress(*m_pendingRemote)) {
+            if (op == 0x0406) { Purge(*r); ClearLink(*r); }
+            else if (r->handle != 0xffff) Disconnect(*r);
+            else { r->connecting = false; r->incoming = false; }
+        }
+        return true;
+    }
     void Fail(std::string error) { m_ready = false; m_error = std::move(error); m_status = m_error; m_commands.clear(); m_acl.clear(); }
     void Command(std::uint16_t op, std::span<const std::uint8_t> data) {
         if (m_commands.size() >= 64 || data.size() > 255) { Fail("Bluetooth command queue limit reached"); return; }
@@ -406,13 +455,23 @@ private:
     void Name(std::span<const std::uint8_t> p) {
         if (p.size() < 8) { ++m_malformed; return; }
         auto* r = ByAddress(ReadAddress(p, 1)); if (!r) return;
-        // A reconnect may win while discovery is still resolving its name.
-        if(r->incoming || r->handle!=0xffff)return;
+        const bool onLink = r->handle != 0xffff && r->name.empty();
+        // A saved reconnect may win while discovery is still resolving its name.
+        if(!onLink && (r->incoming || r->handle!=0xffff))return;
         const auto end = std::find(p.begin() + 7, p.end(), 0);
-        const std::string name(p.begin() + 7, end);
+        const std::string reported(p.begin() + 7, end);
+        const std::string name = p[0] ? std::string{} : CanonicalWiiName(reported);
         m_lastNamedClass=r->classOfDevice;
         m_lastNameModel=p[0]?0:name=="Nintendo RVL-CNT-01"?1:name=="Nintendo RVL-CNT-01-TR"?2:name=="Nintendo RVL-CNT-01-UC"?3:4;
-        if (p[0] || !IsWiiName(name)) {
+        if (onLink) {
+            if (p[0] || name.empty()) {
+                ++m_nameRejected;
+                if (m_rejectedNames.size() < 16 || m_rejectedNames.contains(r->address)) m_rejectedNames[r->address] = m_now + 60000;
+                Disconnect(*r); return;
+            }
+            ++m_nameAccepted; r->name = name; r->progress = m_now; Authenticate(*r); return;
+        }
+        if (p[0] || name.empty()) {
             r->connecting = false;++m_nameRejected;
             // Do not let the same nearby non-Wii device consume every scan.
             // Failed lookups are not cached, so temporary radio errors can retry.
@@ -422,18 +481,24 @@ private:
         ++m_nameAccepted;
         r->name = name; r->progress = m_now;
         r->incoming=false;
+        if (r->keyRejected && m_now < m_syncUntil) {
+            m_keys.erase(r->address); r->bonded=false; r->keyRejected=false; ++m_bondRevision;
+        }
         Bytes data(r->address.begin(), r->address.end()); Put16(data, 0xcc18);
         data.insert(data.end(), {1, 0, 0, 0, 1}); Command(0x0405, data);
     }
     void Connected(std::span<const std::uint8_t> p) {
         if (p.size() != 11) { ++m_malformed; return; }
-        auto* r = ByAddress(ReadAddress(p, 3)); if (!r || !IsWiiName(r->name)) return;
+        auto* r = ByAddress(ReadAddress(p, 3)); if (!r || !(IsWiiName(r->name) || (r->incoming && r->name.empty()))) return;
         r->connecting = false; if (p[0] || p[9] != 1) {m_nextInquiry=m_now+5000;return;}
         const auto index = size_t(r - m_remotes.data());
         r->handle = Read16(p, 1) & 0xfff; r->progress = m_now;
         r->control.local = static_cast<std::uint16_t>(0x40 + index * 2);
         r->interrupt.local = static_cast<std::uint16_t>(r->control.local + 1);
         if(m_closing) {Bytes b;Put16(b,r->handle);b.push_back(0x13);Command(0x0406,b);return;}
+        if (r->name.empty()) {
+            Bytes data(r->address.begin(), r->address.end()); data.insert(data.end(), {1, 0, 0, 0}); Command(0x0419, data); return;
+        }
         Authenticate(*r);
     }
     bool Acl(Remote& r, std::uint16_t cid, std::span<const std::uint8_t> data,std::uint64_t dueUs=0) {

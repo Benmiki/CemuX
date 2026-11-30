@@ -23,6 +23,17 @@
 #endif
 #include "Cafe/OS/libs/nfc/nfc.h"
 #include "Cafe/OS/libs/nn_nfp/nn_nfp.h"
+#ifdef CEMUX_ALLY_AMIIBO
+#include "LinkAmiibo.h"
+#include "Cafe/OS/libs/proc_ui/proc_ui.h"
+#include "Cafe/OS/libs/nsyshid/Dimensions.h"
+#include "Cafe/OS/libs/nsyshid/Infinity.h"
+#include "Cafe/OS/libs/nsyshid/Skylander.h"
+#endif
+#ifdef CEMUX_ALLY_AMIIBO
+#include "LinkAmiibo.h"
+#include "Cafe/OS/libs/proc_ui/proc_ui.h"
+#endif
 #include "Cafe/OS/libs/sysapp/sysapp.h"
 #include "Cafe/OS/libs/swkbd/swkbd.h"
 #include "wxgui/debugger/DebuggerWindow2.h"
@@ -36,6 +47,9 @@
 #include "wxgui/CemuUpdateWindow.h"
 #include "wxgui/LoggingWindow.h"
 #include "config/ActiveSettings.h"
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+#include "wxgui/DoubleShotSetup.h"
+#endif
 #include "config/LaunchSettings.h"
 #include "config/SessionRestart.h"
 #include "config/StartupMenu.h"
@@ -101,6 +115,7 @@ enum
 	MAINFRAME_MENU_ID_FILE_RECENT_LAST = MAINFRAME_MENU_ID_FILE_RECENT_0 + 15,
 	MAINFRAME_MENU_ID_FILE_START_IN_WIIU_MENU,
 	MAINFRAME_MENU_ID_FILE_CAFE_AU_LAIT,
+	MAINFRAME_MENU_ID_FILE_DOUBLE_SHOT,
 	// options
 	MAINFRAME_MENU_ID_OPTIONS_FULLSCREEN = 20200,
 	MAINFRAME_MENU_ID_OPTIONS_SECOND_WINDOW_PADVIEW,
@@ -203,6 +218,9 @@ EVT_MENU(MAINFRAME_MENU_ID_FILE_CLEAR_SPOTPASS_CACHE, MainWindow::OnClearSpotPas
 EVT_MENU(MAINFRAME_MENU_ID_FILE_EXIT, MainWindow::OnFileExit)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_END_EMULATION, MainWindow::OnFileMenu)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_START_IN_WIIU_MENU, MainWindow::OnFileMenu)
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+EVT_MENU(MAINFRAME_MENU_ID_FILE_DOUBLE_SHOT, MainWindow::OnFileMenu)
+#endif
 EVT_MENU_RANGE(MAINFRAME_MENU_ID_FILE_RECENT_0 + 0, MAINFRAME_MENU_ID_FILE_RECENT_LAST, MainWindow::OnFileMenu)
 // options -> region menu
 EVT_MENU_RANGE(MAINFRAME_MENU_ID_OPTIONS_ACCOUNT_1, MAINFRAME_MENU_ID_OPTIONS_ACCOUNT_12, MainWindow::OnAccountSelect)
@@ -527,6 +545,7 @@ wxString MainWindow::GetInitialWindowTitle()
 
 void MainWindow::OnClose(wxCloseEvent& event)
 {
+	cemuLog_log(LogType::Force, "Shutdown: window close entered");
 	if (m_debugger_window)
 	{
 		m_debugger_window->CleanupForDestroy();
@@ -541,12 +560,15 @@ void MainWindow::OnClose(wxCloseEvent& event)
 		m_restored_size = GetSize();
 
 	SaveSettings();
+	cemuLog_log(LogType::Force, "Shutdown: settings saved");
 	m_timer->Stop();
 
 	event.Skip();
 
     CafeSystem::Shutdown();
+	cemuLog_log(LogType::Force, "Shutdown: Cafe system stopped");
 	DestroyCanvas();
+	cemuLog_log(LogType::Force, "Shutdown: canvas destroyed");
 }
 
 bool MainWindow::InstallUpdate(const fs::path& metaFilePath)
@@ -781,6 +803,12 @@ void MainWindow::OnFileMenu(wxCommandEvent& event)
 		coreinit::NativeHomeSession::SetCloseToWiiUMenu(event.IsChecked());
 		GetWxGuiConfigHandle().Save();
 	}
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+	else if (menuId == MAINFRAME_MENU_ID_FILE_DOUBLE_SHOT && !CafeSystem::IsTitleRunning())
+	{
+		DoubleShotSetup::Open(this);
+	}
+#endif
 }
 
 void MainWindow::OnOpenFolder(wxCommandEvent& event)
@@ -2073,8 +2101,143 @@ bool MainWindow::IsMenuHidden() const
 	return m_menu_visible;
 }
 
+#ifdef CEMUX_ALLY_AMIIBO
+namespace
+{
+	using namespace gamepad::link_amiibo;
+
+	Result PlaceDoubleShotFigure(Inbox::Request& request)
+	{
+		using namespace nsyshid;
+		const auto& devices = GetConfig().emulated_usb_devices;
+		if (request.move_from < MaxSlots) {
+			if (request.family != Family::Dimensions) return Result::Invalid;
+			if (!devices.emulate_dimensions_toypad) return Result::EnableReader;
+			return g_dimensionstoypad.MoveRemoteFigure(static_cast<uint8>(request.move_from), static_cast<uint8>(request.slot))
+				? Result::Scanned : Result::Busy;
+		}
+		const bool remove = request.tag.empty();
+		const auto slot = static_cast<uint8>(request.slot);
+		std::function<bool(std::span<const uint8>)> writer;
+		if (request.id)
+		{
+			if (!HostInbox.Arm(request)) return Result::NotReady;
+			writer = [ticket = request.ticket, family = request.family, slot](std::span<const uint8> bytes) {
+				return HostInbox.Commit(ticket, family, slot, bytes);
+			};
+		}
+		switch (request.family)
+		{
+		case Family::Amiibo:
+		{
+			uint32 error = 0;
+			if (nnNfp_touchNfcTagFromBytes(request.tag, {}, &error, std::move(writer)))
+				return Result::Scanned;
+			return error == NFC_TOUCH_TAG_ERROR_INVALID_FILE_FORMAT ? Result::Invalid : Result::NotReady;
+		}
+		case Family::Skylanders:
+		{
+			if (!devices.emulate_skylander_portal) return Result::EnableReader;
+			if (!remove && std::ranges::all_of(request.tag, [](uint8 b) { return b == 0; })) return Result::Invalid;
+			if (!g_skyportal.PlaceRemoteSkylander(slot, request.tag, std::move(writer))) return Result::Busy;
+			return remove ? Result::Removed : Result::Scanned;
+		}
+		case Family::Infinity:
+		{
+			if (!devices.emulate_infinity_base) return Result::EnableReader;
+			if (!remove && std::ranges::all_of(request.tag, [](uint8 b) { return b == 0; })) return Result::Invalid;
+			if (!g_infinitybase.CanPlaceRemoteFigure(slot)) return Result::Busy;
+			g_infinitybase.RemoveFigure(slot);
+			if (remove) return Result::Removed;
+			std::array<uint8, INF_FIGURE_SIZE> data;
+			std::ranges::copy(request.tag, data.begin());
+			g_infinitybase.LoadFigure(data, nullptr, slot, std::move(writer));
+			return Result::Scanned;
+		}
+		case Family::Dimensions:
+		{
+			if (!devices.emulate_dimensions_toypad) return Result::EnableReader;
+			if (!remove && request.tag[0] != 0x04) return Result::Invalid;
+			if (!g_dimensionstoypad.PlaceRemoteFigure(slot, request.tag, std::move(writer))) return Result::Busy;
+			return remove ? Result::Removed : Result::Scanned;
+		}
+		}
+		return Result::Invalid;
+	}
+}
+#endif
+
 void MainWindow::OnTimer(wxTimerEvent& event)
 {
+#ifdef CEMUX_ALLY_AMIIBO
+	static const auto setup_probe = [] {
+		char* value = nullptr;size_t size = 0;_dupenv_s(&value, &size, "DOUBLE_SHOT_CEMU_SETUP_UI_CHECK");
+		std::string result = value ? value : "";std::free(value);return result;
+	}();
+	static InputSettings2* setup_dialog = nullptr;
+	static bool setup_verified = false;
+	if (!setup_probe.empty() && !setup_verified && !coreinit::NativeHomeSession::IsHelperStartup())
+	{
+		if (!setup_dialog) setup_dialog = new InputSettings2(this);
+		if (setup_dialog->verify_remote_setup())
+		{
+			std::ofstream report(setup_probe);report << "PASS Input Settings open before connect: Remote GamePad selected, remapped A/L and touch received\n";
+			setup_verified = true;setup_dialog->Destroy();setup_dialog = nullptr;
+			cemuLog_log(LogType::Force, "Double Shot: native Input Settings setup probe passed");
+		}
+	}
+#endif
+#ifdef CEMUX_ALLY_AMIIBO
+	// Private test hook: exercise the actual File Exit/Stop path without UI input.
+	static const auto probeStarted = std::chrono::steady_clock::now();
+	static const std::string probeMode = [] {
+		char* value = nullptr; size_t size = 0;
+		_dupenv_s(&value, &size, "DOUBLE_SHOT_SHUTDOWN_CHECK");
+		std::string result = value ? value : ""; std::free(value); return result;
+	}();
+	static const auto probeDelay = [] {
+		char* value = nullptr; size_t size = 0;
+		_dupenv_s(&value, &size, "DOUBLE_SHOT_SHUTDOWN_DELAY_MS");
+		const auto delay = value ? std::strtoul(value, nullptr, 10) : 20000UL;
+		std::free(value); return std::clamp(delay, 1000UL, 120000UL);
+	}();
+	static bool probeIssued = false;
+	if (!probeIssued && (probeMode == "exit" || probeMode == "stop") &&
+		((m_game_launched && g_isGPUInitFinished.load()) || (!m_game_launched && probeMode == "stop")) &&
+		std::chrono::steady_clock::now() - probeStarted >= std::chrono::milliseconds(probeDelay)) {
+		probeIssued = true;
+		cemuLog_log(LogType::Force, "Shutdown probe: invoking {}", probeMode);
+		if (probeMode == "stop" && m_game_launched) CallAfter([this] { StopGame(false); });
+		else {
+			auto* command = new wxCommandEvent(wxEVT_MENU, MAINFRAME_MENU_ID_FILE_EXIT);
+			wxQueueEvent(this, command);
+		}
+		return;
+	}
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+	static const auto delayedSetupStart = std::chrono::steady_clock::now();
+	static bool delayedSetupDone = false;
+	if (const auto* delay = std::getenv("DOUBLE_SHOT_RESTORE_DELAY_MS"); delay && !delayedSetupDone && g_isGPUInitFinished.load())
+	{
+		const auto ms = std::clamp(std::strtoul(delay, nullptr, 10), 1000UL, 120000UL);
+		if (std::chrono::steady_clock::now() - delayedSetupStart >= std::chrono::milliseconds(ms))
+		{
+			delayedSetupDone = true;
+			DoubleShotSetup::Restore();
+		}
+	}
+#endif
+	using namespace gamepad::link_amiibo;
+	if (auto scan = HostInbox.Take())
+	{
+		Result result = Result::NotReady;
+		if (m_game_launched && !m_stop_requested && CafeSystem::IsTitleRunning() &&
+			!coreinit::NativeHomeSession::IsGameAudioSuspended() &&
+			(!proc_ui::ProcUIIsRunning() || proc_ui::ProcUIInForeground()))
+			result = PlaceDoubleShotFigure(*scan);
+		HostInbox.Finish(scan->ticket, result);
+	}
+#endif
 	if (m_stopGameMenuItem)
 		m_stopGameMenuItem->Enable(m_game_launched && !m_stop_requested && g_isGPUInitFinished.load());
 	if(m_update_available.valid() && future_is_ready(m_update_available))
@@ -2391,6 +2554,10 @@ void MainWindow::RecreateMenu()
 	startInMenu->Check(guiConfig.start_in_wiiu_menu);
 	m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_CAFE_AU_LAIT, _("Import Wii U System (Cafe au Lait)..."),
 		_("Download your console system/account files into a separate Cemu setup."));
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+	m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_DOUBLE_SHOT, _("Set up Double Shot..."))
+		->Enable(!m_game_launched && !m_stop_requested && !CafeSystem::IsTitleRunning());
+#endif
 	m_fileMenu->AppendSeparator();
 
 	if (!m_game_launched)

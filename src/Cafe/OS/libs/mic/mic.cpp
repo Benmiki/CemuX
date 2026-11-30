@@ -1,6 +1,9 @@
 #include "Cafe/OS/common/OSCommon.h"
 #include "input/InputManager.h"
 #include "audio/IAudioInputAPI.h"
+#ifdef CEMUX_PRIVATE_DRC_PROFILE_MIC
+#include "LinkMic.h"
+#endif
 #include "config/CemuConfig.h"
 
 enum class MIC_RESULT
@@ -136,6 +139,9 @@ void micExport_MICInit(PPCInterpreter_t* hCPU)
 	MICStatus.drc[drcIndex].readIndex = 0;
 	MICStatus.drc[drcIndex].writeIndex = 0;
 	MICStatus.drc[drcIndex].isInited = true;
+#ifdef CEMUX_ALLY_CLEAN_MIC
+	++gamepad::link_mic::GuestInit;
+#endif
 	// init default states
 	MICStatus.drc[drcIndex].echoCancellation = 1; // guessed
 	MICStatus.drc[drcIndex].autoSelection = 1; // guessed
@@ -204,6 +210,9 @@ void micExport_MICOpen(PPCInterpreter_t* hCPU)
 	}
 	// success
 	MICStatus.drc[drcIndex].isOpen = true;
+#ifdef CEMUX_ALLY_CLEAN_MIC
+	++gamepad::link_mic::GuestOpen;
+#endif
 	osLib_returnFromFunction(hCPU, (uint32)MIC_RESULT::SUCCESS);
 
 	std::shared_lock lock(g_audioInputMutex);
@@ -386,6 +395,11 @@ void micExport_MICSetDataConsumed(PPCInterpreter_t* hCPU)
 		return;
 	}
 	sint32 numConsumedSamples = (sint32)hCPU->gpr[4];
+	if (numConsumedSamples < 0)
+	{
+		osLib_returnFromFunction(hCPU, (uint32)MIC_RESULT::BAD_PARAM);
+		return;
+	}
 	//debug_printf("MIC consume samples 0x%04x\n", numConsumedSamples);
 	if( mic_availableSamples(drcIndex) < numConsumedSamples )
 	{
@@ -396,6 +410,9 @@ void micExport_MICSetDataConsumed(PPCInterpreter_t* hCPU)
 	{
 		MICStatus.drc[drcIndex].readIndex += numConsumedSamples;
 		MICStatus.drc[drcIndex].readIndex %= MICStatus.drc[drcIndex].ringbufferSize;
+#ifdef CEMUX_ALLY_CLEAN_MIC
+		gamepad::link_mic::GuestConsumed.fetch_add(numConsumedSamples,std::memory_order_relaxed);
+#endif
 		osLib_returnFromFunction(hCPU, 0);
 	}
 	return;
@@ -427,6 +444,23 @@ void mic_updateOnAXFrame()
 	}
 
 	std::shared_lock lock(g_audioInputMutex);
+	#ifdef CEMUX_PRIVATE_DRC_PROFILE_MIC
+	if (drcIndex == 0)
+	{
+		sint16 remote[MIC_SAMPLES_PER_3MS_32KHZ]{};
+		if (gamepad::link_mic::HostBuffer.Read(remote))
+		{
+#ifdef CEMUX_ALLY_CLEAN_MIC
+			gamepad::link_mic::GuestFed.fetch_add(1,std::memory_order_relaxed);
+			if (std::ranges::any_of(remote, [](sint16 sample) { return sample != 0; }))
+				gamepad::link_mic::GuestNonzero.fetch_add(1,std::memory_order_relaxed);
+#endif
+			mic_updateDevicePlayState(false);
+			mic_feedSamples(0, remote, MIC_SAMPLES_PER_3MS_32KHZ);
+			return;
+		}
+	}
+	#endif
 	mic_updateDevicePlayState(true);
 	if (g_inputAudio)
 	{

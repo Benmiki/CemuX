@@ -6,7 +6,7 @@ option(ALLOW_PORTABLE "Allow Cemu to be run in portable mode" ON)
 
 # used by CI script to set version:
 set(EMULATOR_VERSION_MAJOR "1" CACHE STRING "")
-set(EMULATOR_VERSION_MINOR "1" CACHE STRING "")
+set(EMULATOR_VERSION_MINOR "2" CACHE STRING "")
 set(EMULATOR_VERSION_PATCH "0" CACHE STRING "")
 
 set(THREADS_PREFER_PTHREAD_FLAG true) # needs to be set before vcpkg
@@ -56,6 +56,20 @@ if (ENABLE_VCPKG)
 endif()
 
 project(Cemu VERSION 2.0.0)
+
+option(ENABLE_DOUBLE_SHOT "Build the Double Shot Windows handheld GamePad link" ${WIN32})
+if(ENABLE_DOUBLE_SHOT)
+    if(NOT WIN32)
+        message(FATAL_ERROR "Double Shot currently requires Windows")
+    endif()
+    set(CEMUX_PRIVATE_DRC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/externals/double-shot")
+    set(CEMUX_PRIVATE_DRC_PROFILE ON)
+    set(CEMUX_PRIVATE_CAFEPAD_HOME ON)
+    set(CEMUX_PRIVATE_DOUBLE_SHOT_TUNED ON)
+    set(CEMUX_PRIVATE_DOUBLE_SHOT_CLEAN_MIC ON)
+    set(CEMUX_PRIVATE_DOUBLE_SHOT_AMIIBO ON)
+    set(CEMUX_PRIVATE_DOUBLE_SHOT_CAMERA ON)
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <mutex>
+#include <functional>
+#include <span>
 
 #include "nsyshid.h"
 #include "Backend.h"
@@ -52,6 +54,9 @@ namespace nsyshid
 		struct Skylander final
 		{
 			std::unique_ptr<FileStream> skyFile;
+			using Writer = std::function<bool(std::span<const uint8>)>;
+			Writer remoteWriter;
+			bool remoteMounted = false;
 			uint8 status = 0;
 			std::queue<uint8> queuedStatus;
 			std::array<uint8, SKY_FIGURE_SIZE> data{};
@@ -85,8 +90,10 @@ namespace nsyshid
 		void WriteBlock(uint8 skyNum, uint8 block, const uint8* toWriteBuf,
 						uint8* replyBuf);
 
-		uint8 LoadSkylander(uint8* buf, std::unique_ptr<FileStream> file);
+		uint8 LoadSkylander(uint8* buf, std::unique_ptr<FileStream> file, Skylander::Writer writer = {});
+		bool PlaceRemoteSkylander(uint8 slot, std::span<const uint8> data, Skylander::Writer writer = {});
 		bool RemoveSkylander(uint8 skyNum);
+		bool IsRemoteSkylander(uint8 skyNum, uint32 serial);
 		bool CreateSkylander(fs::path pathName, uint16 skyId, uint16 skyVar);
 		uint16 SkylanderCRC16(uint16 initValue, const uint8* buffer, uint32 size);
 		static std::map<const std::pair<const uint16, const uint16>, const char*> GetListSkylanders();

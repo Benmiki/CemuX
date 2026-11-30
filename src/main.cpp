@@ -234,11 +234,25 @@ void HandlePostUpdate()
 
 void ToolShaderCacheMerger();
 
+#ifdef CEMUX_PRIVATE_DRC_PROFILE_TEST
+bool VerifyGamePadLinkProfile();
+bool VerifyPPCRecompilerCancellation();
+bool VerifyAutomaticControllerAssignments();
+#endif
+
 #if BOOST_OS_WINDOWS
 
 // entrypoint for release builds
 int wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nShowCmd)
 {
+#ifdef CEMUX_PRIVATE_DRC_PROFILE_TEST
+	if (std::wstring_view(lpCmdLine) == L"--verify-gamepad-link-profile")
+		return VerifyGamePadLinkProfile() ? 0 : 1;
+	if (std::wstring_view(lpCmdLine) == L"--verify-recompiler-cancel")
+		return VerifyPPCRecompilerCancellation() ? 0 : 1;
+	if (std::wstring_view(lpCmdLine) == L"--verify-automatic-controllers")
+		return VerifyAutomaticControllerAssignments() ? 0 : 1;
+#endif
 	if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE)))
 		cemuLog_log(LogType::Force, "CoInitializeEx() failed");
 #ifdef HAS_SDL

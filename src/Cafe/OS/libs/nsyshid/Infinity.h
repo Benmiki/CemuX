@@ -51,6 +51,8 @@ namespace nsyshid
 		struct InfinityFigure final
 		{
 			std::unique_ptr<FileStream> infFile;
+			using Writer = std::function<bool(std::span<const uint8>)>;
+			Writer remoteWriter;
 			std::array<uint8, INF_FIGURE_SIZE> data{};
 			bool present = false;
 			uint8 orderAdded = 255;
@@ -73,8 +75,9 @@ namespace nsyshid
 								 std::array<uint8, 32>& replyBuf);
 
 		bool RemoveFigure(uint8 position);
+		bool CanPlaceRemoteFigure(uint8 position);
 		uint32 LoadFigure(const std::array<uint8, INF_FIGURE_SIZE>& buf,
-						  std::unique_ptr<FileStream>, uint8 position);
+						  std::unique_ptr<FileStream>, uint8 position, InfinityFigure::Writer writer = {});
 		bool CreateFigure(fs::path pathName, uint32 figureNum, uint8 series);
 		static std::map<const uint32, const std::pair<const uint8, const char*>> GetFigureList();
 		std::pair<uint8, std::string> FindFigure(uint32 figNum);

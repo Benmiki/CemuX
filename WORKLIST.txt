@@ -1,0 +1,51 @@
+CEMUX WORK LIST - 2026-11-24 - VERSION REMAINS 1.2.0
+
+CONSOLIDATED IN THIS SOURCE
+- Wii Party U secondary-module/recompiler invalidation fix, without removing videos.
+- Mario Party 10 HOME-return joining and improved USB discovery, persistent identity
+  and remote ordering. The game-specific notification targets the tested US title.
+- Double Shot input-profile ownership, editable mapping, saved-host startup and
+  reconnect; native HOME/manual helper startup and HOME video/audio/resume routing.
+- Automatic Wii Remote allocation alongside Double Shot, accepted player LED
+  numbering and the held-A connection fix. GamePad remains in Controller 1;
+  four remotes use Controllers 2-5 when those seats are free. Existing live
+  players are not displaced. Speaker and MotionPlus/Nunchuk logic is retained.
+- Existing game/rendering, amiibo/write-back, toys-to-life, camera/microphone,
+  Cafe au Lait and Wii U/3DS Link functionality remains in source.
+- Clean dependency inputs and compiler path mapping replace the earlier build-
+  path concern. No executable diagnostic strings are patched after linking.
+
+VERIFICATION
+- User confirmed Wii Party U's fix and DolphinBar/USB passthrough connection,
+  SYNC, reconnect and correct remote order in the private candidates.
+- Native HOME video/audio and return to the same game passed two streamed
+  cycles; the newest Ally visual HOME check remains pending.
+- Self-contained tests: tools/test-cemux-regressions.ps1, optionally with
+  -Executable pointing to a rebuilt CemuX.exe. Tests cover actual allocation,
+  native mapping/recompiler cancellation, secondary RPL ranges, controller
+  protocols, HOME IPC and retained game-specific policies/title isolation.
+- Rebuilt-title startup checks are not full gameplay/campaign or original-
+  failing-scene replays. Physical third-party Wii Remote pairing is unverified.
+
+FOLLOW-UPS
+1. Confirm the newest native HOME view on the Ally.
+2. Test third-party Wii Remote pairing when suitable hardware is available.
+3. Test a physical camera with the melonDSX DSi configuration when available.
+4. AzaharX's separate audio-buffering experiment remains unverified; do not
+   treat melonDSX's accepted audio fix as an AzaharX listening confirmation.
+
+DEFERRED / OPTIONAL
+- Balance Board and guitar hardware testing.
+- Native Wii U GamePad dongle: secure radio backend/hardware validation and PCB.
+- Residual Wiimote speaker crackle; retain the accepted 3 kHz compatibility mode.
+- Internet traversal/latency beyond verified LAN/IP-and-passphrase connections.
+- Shared-kernel HOME/manual redesign; retain the accepted helper processes.
+
+RELATED COMPLETED WORK
+- melonDSX Double Shot support, trigger hotkeys, rotation and accepted dual PC/Ally
+  audio are already in melonDSX 1.1.0. That release is not changed by this update.
+- Accepted AzaharX shader and DS import/loader changes remain separate. The
+  populated-save Pokemon movement test was removed from the work list by user.
+
+No cleanup/deletions or GitHub upload are part of this update. Preserve saves,
+accounts, keys and controller/pairing settings. See RELEASE_NOTES.md for changes.

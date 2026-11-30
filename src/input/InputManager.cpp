@@ -1,4 +1,5 @@
 #include "input/InputManager.h"
+#include "input/GamePadLinkSession.h"
 #include "config/ActiveSettings.h"
 #include "input/ControllerFactory.h"
 #include <boost/property_tree/ini_parser.hpp>
@@ -11,9 +12,53 @@
 #include "input/WpadChannelOrder.h"
 #include "config/CemuConfig.h"
 #include <cstdlib>
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+#include "input/api/GamePadLinkController.h"
+#include "input/emulated/WiimoteController.h"
+#include "LiveDrcInput.h"
+namespace {
+input::gamepad_link::Session<VPADController> s_link_session;
+bool s_assignment_fixture = false, s_assignment_fixture_passed = false;
+}
+
+bool VerifyAutomaticControllerAssignments()
+{
+	const auto* directory = std::getenv("DOUBLE_SHOT_ASSIGNMENT_TEST_DIR");
+	if (!directory || !fs::u8path(directory).is_absolute() || coreinit::NativeHomeSession::IsHelperStartup()) return false;
+	const auto path = fs::u8path(directory);
+	std::set<fs::path> failed;
+	ActiveSettings::SetPaths(true, path / "Cemu_release.exe", path, path, path, path, failed);
+	if (!failed.empty()) return false;
+	s_assignment_fixture = true;
+	auto& input = InputManager::instance();
+	input.load();
+	input.Shutdown();
+	return s_assignment_fixture_passed;
+}
+#endif
+
+std::shared_ptr<VPADController> input::gamepad_link::ActivePad(size_t index)
+{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	return s_link_session.Get(index);
+#else
+	return {};
+#endif
+}
+bool input::gamepad_link::IsRuntimePad(const std::shared_ptr<EmulatedController>& pad)
+{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	return s_link_session.Owns(std::dynamic_pointer_cast<VPADController>(pad));
+#else
+	return false;
+#endif
+}
 
 InputManager::InputManager()
 {
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	if (s_assignment_fixture) return; // The native allocator fixture never starts device providers or workers.
+#endif
 	const auto automatic = std::getenv("CEMU_AUTO_CONTROLLER_SLOTS");
 	m_auto_configure_enabled = AutoControllerSwitch::Enabled(false, automatic && std::string_view(automatic) == "1", coreinit::NativeHomeSession::IsHelperStartup());
 	/*
@@ -38,6 +83,9 @@ InputManager::InputManager()
 #endif
 	if (!coreinit::NativeHomeSession::IsHelperStartup())
 	{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+		create_provider<GamePadLinkProvider>();
+#endif
 #ifdef HAS_SDL
 	create_provider<SDLControllerProvider>();
 #endif
@@ -69,8 +117,23 @@ InputManager::~InputManager()
 
 void InputManager::load() noexcept
 {
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	if (s_assignment_fixture)
+	{
+#include "input/tests/AutomaticAssignments.inl"
+		return;
+	}
+#endif
 	m_auto_configure_enabled = AutoControllerSwitch::Enabled(GetConfig().automaticControllerSetup.GetValue(),m_auto_configure_enabled,coreinit::NativeHomeSession::IsHelperStartup());
 	cemuLog_log(LogType::Force, "Controller automatic setup={} (host owns device assignment and profiles)", m_auto_configure_enabled.load());
+	if (coreinit::NativeHomeSession::IsHelperStartup())
+	{
+		// HOME/manual consume the owner's shared input bridge. Opening copied
+		// physical profiles here would use intentionally absent device providers.
+		m_profiles_loaded = true;
+		cemuLog_log(LogType::Force, "Native HOME input: parent bridge owns controllers; local profiles not opened");
+		return;
+	}
 	for (size_t i = 0; i < kMaxController; ++i)
 	{
 		try
@@ -121,6 +184,17 @@ bool InputManager::load(size_t player_index, std::string_view filename)
 	if (!controller) return false;
 	try
 	{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+		if (player_index == 0 && !filename.empty() && s_link_session.Get() && gamepad::live_input::RemoteAttached())
+		{
+			const auto sources = controller->controllers_snapshot();
+			if (controller->type() != EmulatedController::VPAD || std::none_of(sources.begin(), sources.end(),
+				[](const auto& source) { return source->api() == InputAPI::GamePadLink; })) return false;
+			s_link_session.Replace(std::dynamic_pointer_cast<VPADController>(controller));
+			EventService::instance().signal<Events::ControllerChanged>();
+			return true;
+		}
+#endif
 		set_controller(controller);
 		return true;
 	}
@@ -133,6 +207,7 @@ bool InputManager::load(size_t player_index, std::string_view filename)
 
 EmulatedControllerPtr InputManager::read_controller_profile(size_t player_index, const fs::path& file_path, bool inactive)
 {
+	if (coreinit::NativeHomeSession::IsHelperStartup()) return {};
 	try
 	{
 		auto xmlData = FileStream::LoadIntoMemory(file_path);
@@ -501,23 +576,22 @@ void InputManager::save() noexcept
 bool InputManager::save(size_t player_index, std::string_view filename)
 {
 	std::unique_lock profileLock(m_auto_profile_mutex, std::defer_lock);
-	if (m_auto_configure_enabled) profileLock.lock();
+	profileLock.lock();
 	// dont overwrite files if set by gameprofile
-	if (m_is_gameprofile_set[player_index])
-		return true;
-
 	auto emulated_controller = get_controller(player_index);
 	if (!emulated_controller)
 		return false;
+	const bool remote_profile = input::gamepad_link::IsRuntimePad(emulated_controller);
+	if (m_is_gameprofile_set[player_index] && !remote_profile) return true;
 	std::optional<std::shared_lock<std::shared_mutex>> controllerLock;
-	if (m_auto_configure_enabled) controllerLock.emplace(emulated_controller->m_mutex);
+	if (m_auto_configure_enabled || remote_profile) controllerLock.emplace(emulated_controller->m_mutex);
 
 	fs::path file_path = ActiveSettings::GetConfigPath("controllerProfiles");
 	fs::create_directories(file_path);
 
 	const auto is_default_file = filename.empty();
 	if (is_default_file)
-		file_path /= fmt::format("controller{}", player_index);
+		file_path /= remote_profile ? "controller0-DoubleShot" : fmt::format("controller{}", player_index);
 	else
 		file_path /= _utf8ToPath(filename);
 
@@ -602,7 +676,8 @@ bool InputManager::save(size_t player_index, std::string_view filename)
 		}
 	}
 	if (controllerLock) controllerLock->unlock();
-	FileStream* fs = FileStream::createFile2(file_path);
+	const auto write_path = remote_profile && is_default_file ? fs::path(file_path.wstring() + L".tmp") : file_path;
+	FileStream* fs = FileStream::createFile2(write_path);
 	if (!fs)
 		return false;
 	std::stringstream xmlData;
@@ -610,6 +685,14 @@ bool InputManager::save(size_t player_index, std::string_view filename)
 	std::string xmlStr = xmlData.str();
 	fs->writeData(xmlStr.data(), xmlStr.size());
 	delete fs;
+	if (write_path != file_path)
+	{
+#if BOOST_OS_WINDOWS
+		if (!MoveFileExW(write_path.c_str(), file_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return false;
+#else
+		std::error_code ec;fs::rename(write_path, file_path, ec);if (ec) return false;
+#endif
+	}
 	if (m_auto_configure_enabled && player_index > 0 && player_index < kMaxController &&
 		(emulated_controller->type() == EmulatedController::Pro || emulated_controller->type() == EmulatedController::Wiimote))
 	{
@@ -716,6 +799,7 @@ EmulatedControllerPtr InputManager::set_controller(size_t player_index, Emulated
 
 EmulatedControllerPtr InputManager::get_controller(size_t player_index) const
 {
+	if (const auto remote = input::gamepad_link::ActivePad(player_index)) return remote;
 	std::shared_lock lock(m_mutex);
 	if (m_guitar && m_guitar->player_index() == player_index)
 		return m_guitar;
@@ -787,6 +871,7 @@ EmulatedControllerPtr InputManager::delete_controller(size_t player_index, bool 
 
 std::shared_ptr<VPADController> InputManager::get_vpad_controller(size_t index) const
 {
+	if (const auto remote = input::gamepad_link::ActivePad(index)) return remote;
 	if (index >= m_vpad.size())
 		return {};
 
@@ -811,7 +896,8 @@ std::shared_ptr<WPADController> InputManager::get_wpad_controller(size_t index) 
 std::pair<size_t, size_t> InputManager::get_controller_count() const
 {
 	std::shared_lock lock(m_mutex);
-	const size_t vpad = std::count_if(m_vpad.cbegin(), m_vpad.cend(), [](const auto& v) { return v != nullptr; });
+	const size_t vpad = std::count_if(m_vpad.cbegin(), m_vpad.cend(), [](const auto& v) { return v != nullptr; }) +
+		(input::gamepad_link::ActivePad() && !m_vpad[0] ? 1 : 0);
 	const size_t wpad = std::count_if(m_wpad.cbegin(), m_wpad.cend(), [](const auto& v) { return v != nullptr; });
 	return std::make_pair(vpad, wpad);
 }
@@ -1059,7 +1145,15 @@ void InputManager::auto_configure_slot(size_t player)
 	std::scoped_lock autoLock(m_auto_configure_mutex);
 	auto& alternatives = m_auto_slots[player].profiles;
 	auto& handoff = m_auto_slots[player].handoff;
+	const auto remoteGamepad = input::gamepad_link::ActivePad();
+	EmulatedControllerPtr physicalGamepad;
+	{ std::shared_lock lock(m_mutex); for (const auto& pad : m_vpad)
+		if (pad && pad->player_index() == 0) physicalGamepad = pad; }
 	std::vector<std::shared_ptr<ControllerBase>> reserved;
+	if (remoteGamepad && physicalGamepad)
+	{
+		for (const auto& source : physicalGamepad->controllers_snapshot()) reserved.push_back(source);
+	}
 	for (size_t seat = 0; seat < kMaxController; ++seat)
 		if (seat != player)
 			if (const auto pad = get_controller(seat))
@@ -1138,7 +1232,9 @@ void InputManager::auto_configure_slot(size_t player)
 						if (same(oldSource,source)) { remembered = previous; physical = oldSource; }
 			if (!physical->connect() || !physical->is_connected()) continue;
 			auto candidate = ControllerFactory::CreateEmulatedController(player, kind == 0 ? EmulatedController::Pro : EmulatedController::Wiimote);
-			candidate->add_controller(physical);
+			// The device is already connected. Staging a profile must not publish
+			// a logical slot as its player LEDs before the assignment is committed.
+			{ std::scoped_lock lock(candidate->m_mutex); candidate->m_controllers.push_back(physical); }
 			if (remembered)
 			{
 				pugi::xml_document settings;
@@ -1198,7 +1294,10 @@ void InputManager::auto_configure_slot(size_t player)
 			if (m_guitar && m_guitar->player_index() == player) return m_guitar;
 			return {};
 		};
-		if (findPlayer(0) != gamepad || findPlayer(player) != current) { handoff.Reset(); return; }
+		const auto activeRemote = input::gamepad_link::ActivePad();
+		const auto effectiveGamepad = activeRemote ? std::static_pointer_cast<EmulatedController>(activeRemote) : findPlayer(0);
+		if (findPlayer(0) != physicalGamepad || activeRemote != remoteGamepad || effectiveGamepad != gamepad ||
+			findPlayer(player) != current) { handoff.Reset(); return; }
 		const auto nextSources = next->controllers_snapshot();
 		for (size_t seat = 0; seat < kMaxController; ++seat)
 			if (seat != player)
@@ -1229,6 +1328,8 @@ void InputManager::auto_configure_wiimotes()
 	{
 		if (!native) continue;
 		auto inspect = [&](std::array<bool, kMaxController>& occupied) {
+				// A configured Double Shot host reserves the primary GamePad seat while pairing.
+				if (std::getenv("CEMUX_ALLY_CODE")) occupied[0] = true;
 			bool bound = false;
 			auto visit = [&](const EmulatedControllerPtr& pad) {
 				if (!pad) return;
@@ -1237,6 +1338,7 @@ void InputManager::auto_configure_wiimotes()
 				for (const auto& source : pad->m_controllers)
 					if (source->api() == native->api() && source->uuid() == native->uuid()) bound = true;
 			};
+			visit(input::gamepad_link::ActivePad());
 			for (const auto& pad : m_vpad) visit(pad);
 			for (const auto& pad : m_wpad) visit(pad);
 			visit(m_guitar);
@@ -1305,6 +1407,47 @@ void InputManager::update_thread()
 		}
 		if (now >= next_automatic)
 		{
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+			if (m_profiles_loaded && !coreinit::NativeHomeSession::IsHelperStartup())
+			{
+				try
+				{
+					EmulatedControllerPtr physical;
+					{ std::shared_lock lock(m_mutex);
+						for (const auto& pad : m_vpad) if (pad && pad->player_index() == 0) physical = pad;
+						for (const auto& pad : m_wpad) if (pad && pad->player_index() == 0) physical = pad;
+						if (m_guitar && m_guitar->player_index() == 0) physical = m_guitar;
+					}
+					bool manual_link = false;
+					if (physical) for (const auto& source : physical->controllers_snapshot()) manual_link |= source->api() == InputAPI::GamePadLink;
+					const bool attach = gamepad::live_input::RemoteAttached() && !manual_link &&
+						(!physical || physical->type() == EmulatedController::VPAD);
+					const auto old = s_link_session.Get();
+					if (!attach && old && !save(0))
+						cemuLog_log(LogType::Force, "Double Shot: remote controller mappings could not be saved");
+					if (s_link_session.Reconcile(attach, [this] {
+						const auto path = ActiveSettings::GetConfigPath("controllerProfiles/controller0-DoubleShot.xml");
+						auto restored = fs::exists(path) ? read_controller_profile(0, path) : EmulatedControllerPtr{};
+						if (restored && restored->type() == EmulatedController::VPAD)
+							for (const auto& source : restored->controllers_snapshot()) if (source->api() == InputAPI::GamePadLink)
+							{
+								cemuLog_log(LogType::Force, "Double Shot: restored saved Remote GamePad mappings");
+								return std::dynamic_pointer_cast<VPADController>(restored);
+							}
+						auto pad = std::make_shared<VPADController>(0);
+						auto source = std::make_shared<GamePadLinkController>();
+						pad->add_controller(source);pad->set_default_mapping(source);pad->m_profile_name = "Double Shot";
+						return pad;
+					}))
+					{
+						if (!attach && old) old->stop_rumble();
+						cemuLog_log(LogType::Force, "Double Shot: Controller 1 {} (physical profiles preserved)", attach ? "using Remote GamePad" : "restored");
+						EventService::instance().signal<Events::ControllerChanged>();
+					}
+				}
+				catch (const std::exception& error) { cemuLog_log(LogType::Force, "Double Shot controller setup failed: {}", error.what()); }
+			}
+#endif
 			try { auto_configure_controllers(); reconcile_wpad_channels(); }
 			catch (const std::exception& error) { cemuLog_log(LogType::Force, "Automatic controller configuration failed: {}", error.what()); }
 			next_automatic = now + std::chrono::milliseconds(100);
@@ -1322,6 +1465,7 @@ void InputManager::update_thread()
 			if (pad)
 				pad->update();
 		}
+		if (const auto remote = input::gamepad_link::ActivePad()) remote->update();
 
 		for (auto& pad : m_wpad)
 		{
@@ -1343,6 +1487,9 @@ void InputManager::Shutdown()
     {
         m_update_thread.join();
     }
+#ifdef CEMUX_PRIVATE_DRC_PROFILE
+	s_link_session.Clear();
+#endif
 
     for (auto& pad : m_vpad) pad.reset();
 	for (auto& pad : m_wpad) pad.reset();

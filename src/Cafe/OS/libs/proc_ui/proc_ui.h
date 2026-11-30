@@ -43,3 +43,4 @@ namespace proc_ui
 
 	COSModule* GetModule();
 }
+#pragma once

@@ -18,6 +18,7 @@ class InputSettings2 : public wxDialog
 public:
 	InputSettings2(wxWindow* parent);
 	~InputSettings2();
+	bool verify_remote_setup();
 
 private:
 	const wxString kDefaultProfileName = _("<profile name>");

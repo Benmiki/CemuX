@@ -5,15 +5,24 @@
 #include "Cafe/OS/libs/coreinit/coreinit_Alarm.h"
 #include "Cafe/OS/libs/coreinit/coreinit_Time.h"
 #include "Cafe/HW/Espresso/PPCCallback.h"
+#ifdef CEMUX_ALLY_CAMERA
+#include "Cafe/HW/MMU/MMU.h"
+#include "AllyLan.h"
+#include "LinkCamera.h"
+#endif
 
 namespace camera
 {
+#ifdef CEMUX_ALLY_CAMERA
+	namespace link = gamepad::link_camera;
+	namespace capture = gamepad::ally::capture;
+#endif
 
 	struct CAMInitInfo_t
 	{
 		/* +0x00 */ uint32be ukn00;
-		/* +0x04 */ uint32be width;
-		/* +0x08 */ uint32be height;
+		/* +0x04 */ uint32be height;
+		/* +0x08 */ uint32be width;
 		
 		/* +0x0C */ uint32be workMemorySize;
 		/* +0x10 */ MEMPTR<void> workMemory;
@@ -26,17 +35,14 @@ namespace camera
 		/* +0x20 */ uint32be ukn20;
 	};
 
-	struct CAMTargetSurface 
+	// Native submission consumes this prefix; games may leave the render hints unset.
+	struct CAMTargetSurface
 	{
 		/* +0x00 */ uint32be surfaceSize;
 		/* +0x04 */ MEMPTR<void> surfacePtr;
-		/* +0x08 */ uint32be ukn08;
-		/* +0x0C */ uint32be ukn0C;
-		/* +0x10 */ uint32be ukn10;
-		/* +0x14 */ uint32be ukn14;
-		/* +0x18 */ uint32be ukn18;
-		/* +0x1C */ uint32be ukn1C;
 	};
+	static_assert(offsetof(CAMInitInfo_t, height) == 0x04 && offsetof(CAMInitInfo_t, width) == 0x08);
+	static_assert(offsetof(CAMTargetSurface, surfacePtr) == 0x04 && sizeof(CAMTargetSurface) == 0x08);
 
 	struct CAMCallbackParam 
 	{
@@ -83,22 +89,39 @@ namespace camera
 		bool isOpen{false};
 		std::queue<CAMTargetSurface> queue_targetSurfaces;
 		MPTR handlerFunc;
+#ifdef CEMUX_ALLY_CAMERA
+        bool bridgeFrameReported{}, bridgeSurfaceReported{};
+		bool SupportsBridge() const { return width == capture::CameraWidth && height == capture::CameraHeight; }
+#endif
 
 		bool OpenCam()
 		{
+#ifdef CEMUX_ALLY_CAMERA
+			std::lock_guard lock(g_mutex_camera);
+#endif
 			if (isOpen)
 				return false;
 			isOpen = true;
 			g_activeCameraInstances.push_back(this);
+#ifdef CEMUX_ALLY_CAMERA
+			if (SupportsBridge()) ++link::GuestReaders;
+			cemuLog_log(LogType::Force, "Double Shot camera: guest opened {}x{} (bridge={})", width, height, SupportsBridge());
+#endif
 			return true;
 		}
 
 		bool CloseCam()
 		{
+#ifdef CEMUX_ALLY_CAMERA
+			std::lock_guard lock(g_mutex_camera);
+#endif
 			if (!isOpen)
 				return false;
 			isOpen = false;
 			vectorRemoveByValue(g_activeCameraInstances, this);
+#ifdef CEMUX_ALLY_CAMERA
+			if (SupportsBridge() && --link::GuestReaders == 0) link::HostInbox.Clear();
+#endif
 			return true;
 		}
 
@@ -106,6 +129,13 @@ namespace camera
 		{
 			std::unique_lock<std::recursive_mutex> _lock(g_mutex_camera);
 			cemu_assert_debug(queue_targetSurfaces.size() < 100); // check for sane queue length
+#ifdef CEMUX_ALLY_CAMERA
+            if(!bridgeSurfaceReported) {
+                bridgeSurfaceReported=true;
+                cemuLog_log(LogType::Force,"Double Shot camera: target buffer size={}, stream={}x{}, native pitch={}",
+                    uint32(targetSurface->surfaceSize),width,height,capture::CameraPitch);
+            }
+#endif
 			queue_targetSurfaces.push(*targetSurface);
 		}
 
@@ -153,9 +183,7 @@ namespace camera
 	void ppcCAMUpdate60(PPCInterpreter_t* hCPU)
 	{
 		// update all open camera instances
-		size_t numCamInstances = g_activeCameraInstances.size();
-		//for (auto& itr : g_activeCameraInstances)
-		for(size_t i=0; i<numCamInstances; i++)
+		for(size_t i=0; ; i++)
 		{
 			std::unique_lock<std::recursive_mutex> _lock(g_mutex_camera);
 			if (i >= g_activeCameraInstances.size())
@@ -165,14 +193,37 @@ namespace camera
 			if (camInstance->queue_targetSurfaces.empty())
 				continue;
 			auto& targetSurface = camInstance->queue_targetSurfaces.front();
+#ifdef CEMUX_ALLY_CAMERA
+			if (camInstance->SupportsBridge())
+			{
+				const uint32 size = targetSurface.surfaceSize;
+				constexpr uint32 pitch = capture::CameraPitch;
+				const auto copySize = static_cast<uint32>(link::NativeSurfaceBytes(camInstance->width,camInstance->height));
+				const auto addr = targetSurface.surfacePtr.GetMPTR();
+				if (copySize && size >= copySize && addr && memory_isAddressRangeAccessible(addr, copySize))
+				{
+					auto* bytes = static_cast<uint8*>(targetSurface.surfacePtr.GetPtr());
+					if (link::HostInbox.Read({bytes, copySize}, gamepad::ally::Now(),pitch)) {
+                        ++link::GuestCopies;
+                        if(!camInstance->bridgeFrameReported) {
+                            camInstance->bridgeFrameReported=true;
+                            cemuLog_log(LogType::Force,"Double Shot camera: native guest received NV12 frame ({}x{}, pitch={})",
+                                camInstance->width,camInstance->height,pitch);
+                        }
+                    }
+				}
+				else ++link::GuestBadBuffers;
+			}
+#endif
 			g_cameraHandlerParam->type = 0;
 			g_cameraHandlerParam->field1 = targetSurface.surfacePtr.GetMPTR();
 			g_cameraHandlerParam->field2 = targetSurface.surfaceSize;
 			g_cameraHandlerParam->field3 = 0;
-			cemu_assert_debug(camInstance->handlerFunc != MPTR_NULL);
+		cemu_assert_debug(camInstance->handlerFunc != MPTR_NULL);
+			const MPTR handler = camInstance->handlerFunc;
 			camInstance->queue_targetSurfaces.pop();
 			_lock.unlock();
-			PPCCoreCallback(camInstance->handlerFunc, g_cameraHandlerParam.GetPtr());
+			PPCCoreCallback(handler, g_cameraHandlerParam.GetPtr());
 		}
 		osLib_returnFromFunction(hCPU, 0);
 	}
@@ -239,6 +290,14 @@ namespace camera
 
 	void reset()
 	{
+#ifdef CEMUX_ALLY_CAMERA
+		std::unique_lock lock(g_mutex_camera);
+		for (auto* instance : g_table_cameraHandles) delete instance;
+		g_table_cameraHandles.clear();
+		g_activeCameraInstances.clear();
+		link::GuestReaders = 0;
+		link::HostInbox.Clear();
+#endif
 		g_cameraCounter = 0;
 	}
 

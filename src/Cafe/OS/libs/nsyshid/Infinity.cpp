@@ -705,13 +705,13 @@ namespace nsyshid
 	}
 
 	void InfinityUSB::GetPresentFigures(uint8 sequence,
-										std::array<uint8, 32>& replyBuf)
+											std::array<uint8, 32>& replyBuf)
 	{
+		std::shared_lock lock(m_infinityMutex);
 		int x = 3;
 		for (uint8 i = 0; i < m_figures.size(); i++)
 		{
-			uint8 slot = i == 0 ? 0x10 : (i < 4) ? 0x20
-												 : 0x30;
+			const uint8 slot = DeriveFigurePosition(i) << 4;
 			if (m_figures[i].present)
 			{
 				replyBuf[x] = slot + m_figures[i].orderAdded;
@@ -774,8 +774,20 @@ namespace nsyshid
 		const uint8 file_block = (block == 0) ? 1 : (block * 4);
 		if (figure.present && file_block < 20)
 		{
-			memcpy(figure.data.data() + (file_block * 16), to_write_buf, 16);
-			figure.Save();
+			if (figure.remoteWriter)
+			{
+				auto updated = figure.data;
+				memcpy(updated.data() + (file_block * 16), to_write_buf, 16);
+				if (figure.remoteWriter(updated))
+					figure.data = updated;
+				else
+					replyBuf[3] = 0x01;
+			}
+			else
+			{
+				memcpy(figure.data.data() + (file_block * 16), to_write_buf, 16);
+				figure.Save();
+			}
 		}
 		replyBuf[4] = GenerateChecksum(replyBuf, 4);
 	}
@@ -825,6 +837,12 @@ namespace nsyshid
 		infFile->writeData(data.data(), data.size());
 	}
 
+	bool InfinityUSB::CanPlaceRemoteFigure(uint8 position)
+	{
+		std::shared_lock lock(m_infinityMutex);
+		return position < m_figures.size() && !m_figures[position].infFile;
+	}
+
 	bool InfinityUSB::RemoveFigure(uint8 position)
 	{
 		std::lock_guard lock(m_infinityMutex);
@@ -832,6 +850,7 @@ namespace nsyshid
 
 		figure.Save();
 		figure.infFile.reset();
+		figure.remoteWriter = {};
 
 		if (figure.present)
 		{
@@ -855,7 +874,7 @@ namespace nsyshid
 
 	uint32
 	InfinityUSB::LoadFigure(const std::array<uint8, INF_FIGURE_SIZE>& buf,
-							std::unique_ptr<FileStream> inFile, uint8 position)
+							std::unique_ptr<FileStream> inFile, uint8 position, InfinityFigure::Writer writer)
 	{
 		std::lock_guard lock(m_infinityMutex);
 		uint8 orderAdded;
@@ -880,6 +899,7 @@ namespace nsyshid
 		InfinityFigure& figure = m_figures[position];
 
 		figure.infFile = std::move(inFile);
+		figure.remoteWriter = std::move(writer);
 		memcpy(figure.data.data(), buf.data(), figure.data.size());
 		figure.present = true;
 		if (figure.orderAdded == 255)

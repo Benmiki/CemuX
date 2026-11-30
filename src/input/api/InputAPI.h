@@ -16,6 +16,7 @@ namespace InputAPI
 
 		WGIGamepad,
 		WGIRawController,
+		GamePadLink,
 
 		MAX
 	};
@@ -40,6 +41,8 @@ namespace InputAPI
 			return "WGIGamepad";
 		case WGIRawController:
 			return "WGIRawController";
+		case GamePadLink:
+			return "GamePad Link";
 		case SDLController:
 			return "SDLController";
 		default:
@@ -65,6 +68,8 @@ namespace InputAPI
 			return DSUClient;
 		else if (str == to_string(SDLController))
 			return SDLController;
+		else if (str == to_string(GamePadLink))
+			return GamePadLink;
 		else if (str == "DSU") // legacy
 			return DSUClient;
 		

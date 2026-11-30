@@ -1,3 +1,16 @@
+# CemuX v1.2.0 Update (Windows x64, 2026-11-24)
+
+- Fixed Wii Party U's secondary-module code invalidation without removing its videos.
+- Improved Mario Party 10 joining after native HOME returns, stable remote ordering, saved-key handling and SYNC discovery. The game-specific join behavior is scoped to the tested US title.
+- Corrected automatic Wii Remote assignments while Double Shot is connected, premature player LED changes, and A being filtered after it was held during connection. Existing live players and the GamePad seat are preserved.
+- Corrected Double Shot saved-host startup, editable input-profile ownership, reconnect and native HOME/manual helper startup. Native HOME video/audio now reaches Double Shot and returns to game video on Resume.
+- Retained the accepted speaker compatibility, MotionPlus/Nunchuk, game, NFC, camera, microphone, Cafe au Lait and Wii U/3DS Link work. No shared-kernel HOME redesign is included.
+- Rebuilt the release with clean dependency inputs and compiler path mapping, rather than modifying diagnostic strings inside an executable. Settings, pairing, saves and accounts remain external and are not replaced.
+
+DolphinBar and dedicated USB passthrough connection/SYNC/reconnect ordering were user-tested. Third-party pairing remains unverified. The newest native HOME stream passed two automated real-title video/audio/resume cycles; a fresh Ally visual confirmation is still pending. Targeted tests are not a full gameplay replay of every supported title.
+
+Run `tools/test-cemux-regressions.ps1` for the self-contained source checks. Pass `-Executable` with a rebuilt CemuX executable to include the native controller/profile/recompiler checks. These checks do not open physical controller providers or capture a camera/microphone.
+
 # CemuX v1.1.0 (Windows x64)
 
 - **Tekken Tag Tournament 2 Wii U Edition:** Fixed stale fighter costume previews when switching characters on the US and European v32 updates. The fix is automatic for matching game builds and textures.

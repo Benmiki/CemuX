@@ -12,6 +12,7 @@
 
 #include "Cafe/HW/Latte/Renderer/Renderer.h"
 #include "Cafe/HW/Latte/Core/LatteTexture.h"
+#include "Cafe/HW/Latte/Core/PrivateDrcCapture.h"
 #include "util/helpers/helpers.h"
 
 #include <imgui.h>
@@ -97,6 +98,9 @@ bool LatteHandleOSScreen_DRC()
 	LatteTexture_ReloadData(osScreenDRCTex[bufferIndexDRC]->baseTexture);
 
 	// GamePad screen
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+	PrivateDrcCapture::Observe(osScreenDRCTex[bufferIndexDRC]->baseTexture->baseView, true);
+#endif
 	LatteRenderTarget_copyToBackbuffer(osScreenDRCTex[bufferIndexDRC]->baseTexture->baseView, true);
 
 	if (LatteGPUState.osScreen.screen[1].flipExecuteCount != LatteGPUState.osScreen.screen[1].flipRequestCount)
@@ -106,6 +110,9 @@ bool LatteHandleOSScreen_DRC()
 
 void LatteThread_HandleOSScreen()
 {
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+	PrivateDrcCapture::Poll();
+#endif
 	bool swapTV = LatteHandleOSScreen_TV();
 	bool swapDRC = LatteHandleOSScreen_DRC();
 	if(swapTV || swapDRC)

@@ -9,6 +9,8 @@
 #include "Cafe/HW/Latte/Core/Spider2GamePadTarget.h"
 #include "Cafe/HW/Latte/Core/LatteTexture.h"
 #include "Cafe/HW/Latte/Core/MiiClearTracking.h"
+#include "Cafe/HW/Latte/Core/PrivateDrcCapture.h"
+#include "Cafe/HW/Latte/Core/PrivateDrcCapture.h"
 #include "Cafe/HW/Latte/Core/LatteCachedFBO.h"
 #include "Cafe/HW/Latte/Renderer/Renderer.h"
 #include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
@@ -1226,6 +1228,10 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 
 	bool showDRC = swkbd_hasKeyboardInputHook() == false && (isDRCPrimary ^ altScreenRequested);
 
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+	if (renderTarget & RENDER_TARGET_DRC)
+		PrivateDrcCapture::Observe(presentationView, false);
+#endif
 	if ((renderTarget & RENDER_TARGET_DRC) && g_renderer->IsPadWindowActive())
 		LatteRenderTarget_copyToBackbuffer(presentationView, true);
 	if (((renderTarget & RENDER_TARGET_TV) && !showDRC) || ((renderTarget & RENDER_TARGET_DRC) && showDRC))

@@ -5,6 +5,7 @@
 #include "input/api/Wiimote/WiimoteOutputSchedule.h"
 #include "input/api/Wiimote/WiimoteOutputWait.h"
 #include "input/api/Wiimote/WiimoteSpeakerTrace.h"
+#include "input/api/Wiimote/WiimoteSlot.h"
 #include "config/CemuConfig.h"
 #if defined(_WIN32) && defined(HAS_LIBUSB)
 #include "input/api/Wiimote/usb/UsbBluetoothHost.h"
@@ -182,13 +183,11 @@ std::vector<std::shared_ptr<ControllerBase>> WiimoteControllerProvider::get_cont
 		std::tie(isDuplicate, lowestReplaceableIndex) = inspect(device);
 		if (isDuplicate)
 			continue;
-		if (lowestReplaceableIndex != -1)
-		{
-			m_state_cache.Clear(lowestReplaceableIndex);
-			m_wiimotes.replace(lowestReplaceableIndex, std::make_unique<Wiimote>(device));
-		}
-		else
-			m_wiimotes.push_back(std::make_unique<Wiimote>(device));
+		const auto slot = SelectWiimoteSlot(m_wiimotes.size(), device->preferred_slot(),
+			[&](size_t i) { return m_wiimotes[i].device != nullptr; });
+		while (m_wiimotes.size() <= slot) m_wiimotes.push_back(std::make_unique<Wiimote>(nullptr));
+		m_state_cache.Clear(slot);
+		m_wiimotes.replace(slot, std::make_unique<Wiimote>(device));
 	}
 
 	const auto count = m_wiimotes.size();

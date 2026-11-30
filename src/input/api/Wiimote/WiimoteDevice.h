@@ -11,6 +11,7 @@ public:
 	virtual std::optional<std::vector<uint8_t>> read_data() = 0;
 
 	virtual bool operator==(const WiimoteDevice& o) const = 0;
+	virtual std::optional<size_t> preferred_slot() const { return std::nullopt; }
 };
 
 using WiimoteDevicePtr = std::shared_ptr<WiimoteDevice>;

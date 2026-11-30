@@ -369,8 +369,10 @@ PPCRecFunction_t* PPCRecompiler_recompileFunction(PPCFunctionBoundaryTracker::PP
 	}
 
 	// apply passes
-	if (!PPCRecompiler_ApplyIMLPasses(ppcImlGenContext))
+	if (!PPCRecompiler_ApplyIMLPasses(ppcImlGenContext) || s_ppcRecompilerState.workerThreadStopSignal.load(std::memory_order_relaxed))
 	{
+		if (s_ppcRecompilerState.workerThreadStopSignal.load(std::memory_order_relaxed))
+			cemuLog_log(LogType::Force, "Shutdown: cancelled unfinished compilation at PPC 0x{:08x}", ppcRecFunc->ppcAddress);
 		delete ppcRecFunc;
 		return nullptr;
 	}
@@ -425,9 +427,10 @@ PPCRecFunction_t* PPCRecompiler_recompileFunction(PPCFunctionBoundaryTracker::PP
 	return ppcRecFunc;
 }
 
-void PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext_t& ppcImlGenContext)
+bool PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext_t& ppcImlGenContext)
 {
 	IMLRegisterAllocatorParameters raParam;
+	raParam.cancelRequested = &s_ppcRecompilerState.workerThreadStopSignal;
 
 	for (auto& it : ppcImlGenContext.mappedRegs)
 		raParam.regIdToName.try_emplace(it.second.GetRegID(), it.first);
@@ -484,7 +487,7 @@ void PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext_t& ppcImlGenCont
 		fprPhysPool.SetAvailable(i);
 #endif
 
-	IMLRegisterAllocator_AllocateRegisters(&ppcImlGenContext, raParam);
+	return IMLRegisterAllocator_AllocateRegisters(&ppcImlGenContext, raParam);
 }
 
 bool PPCRecompiler_ApplyIMLPasses(ppcImlGenContext_t& ppcImlGenContext)
@@ -500,9 +503,7 @@ bool PPCRecompiler_ApplyIMLPasses(ppcImlGenContext_t& ppcImlGenContext)
 
 	IMLOptimizer_StandardOptimizationPass(ppcImlGenContext);
 
-	PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext);
-
-	return true;
+	return PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext);
 }
 
 bool PPCRecompiler_makeRecompiledFunctionActive(uint32 initialEntryPoint, PPCFunctionBoundaryTracker::PPCRange_t& range, PPCRecFunction_t* ppcRecFunc, std::vector<std::pair<MPTR, uint32>>& entryPoints)
@@ -594,14 +595,36 @@ void PPCRecompiler_recompileAtAddress(uint32 address)
 	PPCRecFunction_t* func = PPCRecompiler_recompileFunction(range, entryAddresses, functionEntryPoints, funcBoundaries);
 	if (!func)
 		return; // recompilation failed
+	if (s_ppcRecompilerState.workerThreadStopSignal.load(std::memory_order_relaxed)) {
+		delete func;
+		return;
+	}
 	PPCRecompiler_makeRecompiledFunctionActive(address, range, func, functionEntryPoints);
 }
+
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+bool IMLRegisterAllocator_PrivateOverlapWait(const std::atomic_bool* stop);
+#endif
 
 void PPCRecompiler_thread()
 {
 	SetThreadName("PPCRecompiler");
 #if PPCREC_FORCE_SYNCHRONOUS_COMPILATION
 	return;
+#endif
+
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+	char* stress = nullptr; size_t stressSize = 0;
+	_dupenv_s(&stress, &stressSize, "DOUBLE_SHOT_RECOMPILER_CANCEL_STRESS");
+	const bool runStress = stress && std::string_view(stress) == "1" &&
+		(CafeSystem::GetForegroundTitleId() >> 32) == 0x00050000;
+	std::free(stress);
+	if (runStress) {
+		cemuLog_log(LogType::Force, "Shutdown probe: recompiler overlap wait entered");
+		const bool cancelled = IMLRegisterAllocator_PrivateOverlapWait(&s_ppcRecompilerState.workerThreadStopSignal);
+		cemuLog_log(LogType::Force, "Shutdown probe: recompiler overlap wait cancelled={}", cancelled);
+		return;
+	}
 #endif
 
 	while (true)
@@ -615,6 +638,7 @@ void PPCRecompiler_thread()
 		// 3) if yes -> calculate size, gather all entry points, recompile and update jump table
 		while (true)
 		{
+			if (s_ppcRecompilerState.workerThreadStopSignal.load(std::memory_order_relaxed)) return;
 			s_ppcRecompilerState.recompilerSpinlock.lock();
 			if (s_ppcRecompilerState.targetQueue.empty() && s_ppcRecompilerState.ac4DependencyQueue.empty())
 			{

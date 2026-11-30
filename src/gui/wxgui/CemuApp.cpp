@@ -10,6 +10,9 @@
 #include "config/ActiveSettings.h"
 #include "config/LaunchSettings.h"
 #include "Cafe/OS/libs/coreinit/HomeSession.h"
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+#include "wxgui/DoubleShotSetup.h"
+#endif
 #include "wxgui/GettingStartedDialog.h"
 #include "input/InputManager.h"
 #include "input/api/SDL/SDLControllerProvider.h"
@@ -330,6 +333,9 @@ bool CemuApp::OnInit()
 	}
 
 	ActiveSettings::Init(); // this is a bit of a misnomer, right now this call only loads certs for online play. In the future we should move the logic to a more appropriate place
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+	if (!std::getenv("DOUBLE_SHOT_RESTORE_DELAY_MS")) DoubleShotSetup::Restore();
+#endif
 	HandlePostUpdate();
 
 	LatteOverlay_init();
@@ -378,7 +384,28 @@ bool CemuApp::OnInit()
 	HotkeySettings::Init(m_mainFrame);
 
 	SetTopWindow(m_mainFrame);
-	if (!coreinit::NativeHomeSession::IsHelperStartup()) m_mainFrame->Show();
+	bool hideShutdownProbe = false;
+#ifdef CEMUX_ALLY_AMIIBO
+	char* shutdownProbe = nullptr; size_t shutdownProbeSize = 0;
+	_dupenv_s(&shutdownProbe, &shutdownProbeSize, "DOUBLE_SHOT_SHUTDOWN_CHECK");
+	hideShutdownProbe = shutdownProbe && (std::string_view(shutdownProbe) == "exit" || std::string_view(shutdownProbe) == "stop");
+	std::free(shutdownProbe);
+#endif
+	if (!coreinit::NativeHomeSession::IsHelperStartup() && !hideShutdownProbe) m_mainFrame->Show();
+#ifdef CEMUX_PRIVATE_DOUBLE_SHOT_SETUP
+	if (!coreinit::NativeHomeSession::IsHelperStartup())
+	{
+		const auto* check = std::getenv("CEMUX_ALLY_HOME_CHECK");
+		const auto* bind = std::getenv("CEMUX_ALLY_BIND");
+		if (check && std::string_view(check) == "1" && bind && std::string_view(bind) == "127.0.0.1")
+		{
+			// Native HOME needs a real owner surface; keep the automated check off-screen.
+			m_mainFrame->Hide();
+			m_mainFrame->Move(-32000, -32000);
+			m_mainFrame->ShowWithoutActivating();
+		}
+	}
+#endif
 
 #if ( BOOST_OS_LINUX || BOOST_OS_BSD ) && HAS_WAYLAND
 	if (wxWlIsWaylandWindow(m_mainFrame))
@@ -406,6 +433,7 @@ bool CemuApp::OnInit()
 
 int CemuApp::OnExit()
 {
+	cemuLog_log(LogType::Force, "Shutdown: application exit entered");
 #if BOOST_OS_MACOS
 	if (m_sdlEventPumpTimer)
 	{
@@ -417,8 +445,11 @@ int CemuApp::OnExit()
 #endif
 
 	wxApp::OnExit();
+	cemuLog_log(LogType::Force, "Shutdown: flushing clipboard");
 	wxTheClipboard->Flush();
+	cemuLog_log(LogType::Force, "Shutdown: stopping input providers");
 	InputManager::instance().Shutdown();
+	cemuLog_log(LogType::Force, "Shutdown: input providers stopped");
 #if BOOST_OS_MACOS
 	SDLControllerProvider::ShutdownSDL();
 #endif

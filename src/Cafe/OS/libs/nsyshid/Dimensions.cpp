@@ -7,6 +7,9 @@
 
 #include <array>
 #include <random>
+#ifdef CEMUX_ALLY_AMIIBO
+#include "LinkDimensionsLights.h"
+#endif
 
 namespace nsyshid
 {
@@ -541,6 +544,11 @@ namespace nsyshid
 	{
 		const uint8 command = buf[2];
 		const uint8 sequence = buf[3];
+#ifdef CEMUX_ALLY_AMIIBO
+		const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (command == 0xb0) gamepad::link_amiibo::PortalLights.Reset();
+		else gamepad::link_amiibo::PortalLights.Apply(buf, static_cast<uint64>(now));
+#endif
 
 		std::array<uint8, 32> q_result{};
 
@@ -617,7 +625,7 @@ namespace nsyshid
 		m_queries.push(q_result);
 	}
 
-	uint32 DimensionsUSB::LoadFigure(const std::array<uint8, 0x2D * 0x04>& buf, std::unique_ptr<FileStream> file, uint8 pad, uint8 index)
+	uint32 DimensionsUSB::LoadFigure(const std::array<uint8, 0x2D * 0x04>& buf, std::unique_ptr<FileStream> file, uint8 pad, uint8 index, DimensionsMini::Writer writer)
 	{
 		std::lock_guard lock(m_dimensionsMutex);
 
@@ -625,6 +633,7 @@ namespace nsyshid
 
 		DimensionsMini& figure = GetFigureByIndex(index);
 		figure.dimFile = std::move(file);
+		figure.remoteWriter = std::move(writer);
 		figure.id = id;
 		figure.pad = pad;
 		figure.index = index + 1;
@@ -636,6 +645,63 @@ namespace nsyshid
 		m_figureAddedRemovedResponses.push(figureChangeResponse);
 
 		return id;
+	}
+
+	bool DimensionsUSB::CanPlaceRemoteFigure(uint8 index)
+	{
+		std::lock_guard lock(m_dimensionsMutex);
+		return index < m_figures.size() && !m_figures[index].dimFile;
+	}
+
+	bool DimensionsUSB::PlaceRemoteFigure(uint8 index, std::span<const uint8> bytes, DimensionsMini::Writer writer)
+	{
+		std::lock_guard lock(m_dimensionsMutex);
+		if (index >= m_figures.size() || (!bytes.empty() && (bytes.size() != 180 || bytes[0] != 0x04))) return false;
+		auto& figure = m_figures[index];
+		if (figure.dimFile) return false;
+		if (!bytes.empty()) {
+			for (unsigned i = 0; i < m_figures.size(); ++i) {
+				const auto& other = m_figures[i];
+				if (i != index && other.index != 255 && std::equal(bytes.begin(), bytes.begin() + 8, other.data.begin())) return false;
+			}
+		}
+		const auto notify = [&](const DimensionsMini& tag, uint8 direction) {
+			std::array<uint8, 32> response{0x56, 0x0b, tag.pad, 0x00, tag.index, direction,
+				tag.data[0], tag.data[1], tag.data[2], tag.data[4], tag.data[5], tag.data[6], tag.data[7]};
+			response[13] = GenerateChecksum(response, 13);
+			m_figureAddedRemovedResponses.push(response);
+		};
+		if (figure.index != 255) { figure.Save(); notify(figure, 1); }
+		figure = {};
+		if (bytes.empty()) return true;
+		std::ranges::copy(bytes, figure.data.begin());
+		constexpr std::array<uint8, 7> pads{2, 1, 3, 2, 2, 3, 3};
+		figure.pad = pads[index]; figure.index = index + 1;
+		figure.id = GetFigureId(figure.data); figure.remoteWriter = std::move(writer);
+		notify(figure, 0);
+		return true;
+	}
+
+	bool DimensionsUSB::MoveRemoteFigure(uint8 from, uint8 to)
+	{
+		std::lock_guard lock(m_dimensionsMutex);
+		if (from >= 7 || to >= 7 || from == to) return false;
+		auto& source = m_figures[from];
+		auto& target = m_figures[to];
+		if (source.index == 255 || source.dimFile || !source.remoteWriter || target.index != 255 || target.dimFile) return false;
+		const auto notify = [&](const DimensionsMini& tag, uint8 direction) {
+			std::array<uint8, 32> response{0x56, 0x0b, tag.pad, 0x00, tag.index, direction,
+				tag.data[0], tag.data[1], tag.data[2], tag.data[4], tag.data[5], tag.data[6], tag.data[7]};
+			response[13] = GenerateChecksum(response, 13);
+			m_figureAddedRemovedResponses.push(response);
+		};
+		// Transfer the live tag, not a disk reread: unsaved upgrades and its writer travel together.
+		notify(source, 1);
+		target = std::move(source); source = {};
+		constexpr std::array<uint8, 7> pads{2, 1, 3, 2, 2, 3, 3};
+		target.pad = pads[to]; target.index = to + 1;
+		notify(target, 0);
+		return true;
 	}
 
 	bool DimensionsUSB::RemoveFigure(uint8 pad, uint8 index, bool fullRemove)
@@ -657,6 +723,7 @@ namespace nsyshid
 			m_figureAddedRemovedResponses.push(figureChangeResponse);
 			figure.Save();
 			figure.dimFile.reset();
+			figure.remoteWriter = {};
 		}
 
 		figure.index = 255;
@@ -1065,13 +1132,22 @@ namespace nsyshid
 			// Copy 4 bytes to the page on the figure requested by the game
 			if (figure.index != 255 && page < 0x2D)
 			{
-				// Id is written to page 36
-				if (page == 36)
+				if (figure.remoteWriter)
 				{
-					figure.id = (uint32&)toWriteBuf[0];
+					auto updated = figure.data;
+					std::memcpy(updated.data() + (page * 4), toWriteBuf.data(), 4);
+					if (figure.remoteWriter(updated))
+						figure.data = updated;
+					else
+						replyBuf[3] = 0x01;
 				}
-				std::memcpy(figure.data.data() + (page * 4), toWriteBuf.data(), 4);
-				figure.Save();
+				else
+				{
+					std::memcpy(figure.data.data() + (page * 4), toWriteBuf.data(), 4);
+					figure.Save();
+				}
+				if (replyBuf[3] == 0 && page == 36)
+					std::memcpy(&figure.id, toWriteBuf.data(), sizeof(figure.id));
 			}
 		}
 		replyBuf[4] = GenerateChecksum(replyBuf, 4);

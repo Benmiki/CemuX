@@ -815,7 +815,7 @@ namespace nsyshid
 		}
 	}
 
-	uint8 SkylanderUSB::LoadSkylander(uint8* buf, std::unique_ptr<FileStream> file)
+	uint8 SkylanderUSB::LoadSkylander(uint8* buf, std::unique_ptr<FileStream> file, Skylander::Writer writer)
 	{
 		std::lock_guard lock(m_skyMutex);
 
@@ -830,7 +830,7 @@ namespace nsyshid
 		// mimics spot retaining on the portal
 		for (auto i = 0; i < 16; i++)
 		{
-			if ((m_skylanders[i].status & 1) == 0)
+			if ((m_skylanders[i].status & 1) == 0 && !m_skylanders[i].remoteMounted)
 			{
 				if (m_skylanders[i].lastId == skySerial)
 				{
@@ -850,6 +850,8 @@ namespace nsyshid
 			auto& skylander = m_skylanders[foundSlot];
 			memcpy(skylander.data.data(), buf, skylander.data.size());
 			skylander.skyFile = std::move(file);
+			skylander.remoteWriter = std::move(writer);
+			skylander.remoteMounted = false;
 			skylander.status = Skylander::ADDED;
 			skylander.queuedStatus.push(Skylander::ADDED);
 			skylander.queuedStatus.push(Skylander::READY);
@@ -858,10 +860,54 @@ namespace nsyshid
 		return foundSlot;
 	}
 
-	bool SkylanderUSB::RemoveSkylander(uint8 skyNum)
+	bool SkylanderUSB::PlaceRemoteSkylander(uint8 slot, std::span<const uint8> data, Skylander::Writer writer)
+	{
+		if (slot >= MAX_SKYLANDERS || (!data.empty() && data.size() != SKY_FIGURE_SIZE)) return false;
+		std::lock_guard lock(m_skyMutex);
+		auto& target = m_skylanders[slot];
+		if (target.skyFile || ((target.status & 1) && !target.remoteMounted)) return false;
+		if (!data.empty()) {
+			for (unsigned i = 0; i < MAX_SKYLANDERS; ++i) {
+				const auto& other = m_skylanders[i];
+				if (i != slot && ((other.status & 1) || other.remoteMounted) && std::equal(data.begin(), data.begin() + 4, other.data.begin()))
+					return false;
+			}
+		}
+		const bool present = (target.status & 1) != 0;
+		target.queuedStatus = {};
+		if (present) {
+			target.queuedStatus.push(Skylander::REMOVING);
+			target.queuedStatus.push(Skylander::REMOVED);
+		}
+		target.remoteWriter = std::move(writer);
+		target.remoteMounted = !data.empty();
+		if (data.empty()) {
+			target.remoteWriter = {};
+			target.status = present ? Skylander::REMOVING : Skylander::REMOVED;
+		} else {
+			std::ranges::copy(data, target.data.begin());
+			memcpy(&target.lastId, data.data(), sizeof(target.lastId));
+			target.status = Skylander::ADDED;
+			target.queuedStatus.push(Skylander::ADDED);
+			target.queuedStatus.push(Skylander::READY);
+		}
+		return true;
+	}
+
+	bool SkylanderUSB::IsRemoteSkylander(uint8 skyNum, uint32 serial)
 	{
 		std::lock_guard lock(m_skyMutex);
+		return skyNum < m_skylanders.size() && (m_skylanders[skyNum].status & 1) &&
+			!m_skylanders[skyNum].skyFile && m_skylanders[skyNum].lastId == serial;
+	}
+
+	bool SkylanderUSB::RemoveSkylander(uint8 skyNum)
+	{
+		if (skyNum >= MAX_SKYLANDERS) return false;
+		std::lock_guard lock(m_skyMutex);
 		auto& thesky = m_skylanders[skyNum];
+		thesky.remoteWriter = {};
+		thesky.remoteMounted = false;
 
 		if (thesky.status & 1)
 		{
@@ -951,8 +997,21 @@ namespace nsyshid
 		if (skylander.status & 1)
 		{
 			replyBuf[1] = (0x10 | skyNum);
-			memcpy(skylander.data.data() + (block * 16), toWriteBuf, 16);
-			skylander.Save();
+			if (skylander.remoteWriter)
+			{
+				if (block >= 64) { replyBuf[1] = skyNum; return; }
+				auto updated = skylander.data;
+				memcpy(updated.data() + (block * 16), toWriteBuf, 16);
+				if (skylander.remoteWriter(updated))
+					skylander.data = updated;
+				else
+					replyBuf[1] = skyNum;
+			}
+			else
+			{
+				memcpy(skylander.data.data() + (block * 16), toWriteBuf, 16);
+				skylander.Save();
+			}
 		}
 		else
 		{
@@ -962,7 +1021,7 @@ namespace nsyshid
 
 	std::array<uint8, 64> SkylanderUSB::GetStatus()
 	{
-		std::lock_guard lock(m_queryMutex);
+		std::scoped_lock lock(m_queryMutex, m_skyMutex);
 		std::array<uint8, 64> interruptResponse = {};
 
 		if (!m_queries.empty())

@@ -18,9 +18,10 @@ foreach($name in 'resources','gameProfiles'){
 foreach($name in 'native-home','native-manual'){
     $to=Join-Path $ReleaseDirectory $name
     [void][IO.Directory]::CreateDirectory($to)
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "bin/$name/Cemu_release.exe") -Destination $to -Force
+    Copy-Item -LiteralPath (Join-Path $runtime 'Cemu_release.exe') -Destination $to -Force
 }
 Copy-Item -LiteralPath (Join-Path $runtime 'cafe-au-lait') -Destination $ReleaseDirectory -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'src/resource/logo_icon.ico') -Destination (Join-Path $ReleaseDirectory 'CemuX.ico') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE.txt') -Destination $ReleaseDirectory -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'DOUBLE_SHOT.md'),(Join-Path $PSScriptRoot 'WORKLIST.txt') -Destination $ReleaseDirectory -Force
 Write-Host (Join-Path $ReleaseDirectory 'CemuX.exe')

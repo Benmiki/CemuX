@@ -116,6 +116,12 @@ target_link_libraries(CemuInput PRIVATE
 	CemuGui
 )
 
+if(CEMUX_PRIVATE_DRC_PROFILE AND TARGET PrivateDrcCodec)
+	target_sources(CemuInput PRIVATE api/GamePadLinkController.cpp api/GamePadLinkController.h)
+	target_compile_definitions(CemuInput PRIVATE CEMUX_PRIVATE_DRC_PROFILE)
+	target_link_libraries(CemuInput PRIVATE PrivateDrcCodec)
+endif()
+
 if (ENABLE_BLUEZ)
 	target_link_libraries(CemuInput PRIVATE bluez::bluez)
 endif ()

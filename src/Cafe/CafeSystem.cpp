@@ -1021,11 +1021,15 @@ namespace CafeSystem
 		if(!sSystemRunning)
 			return;
         coreinit::OSSchedulerEnd();
+        cemuLog_log(LogType::Force, "Shutdown: scheduler stopped");
         nn::uds::OnTitleStop();
         coreinit::NativeHomeSession::Shutdown();
+        cemuLog_log(LogType::Force, "Shutdown: native applets stopped");
         Latte_Stop();
+        cemuLog_log(LogType::Force, "Shutdown: GPU stopped");
         // reset Cafe OS userspace modules
         snd_core::reset();
+        cemuLog_log(LogType::Force, "Shutdown: audio reset");
         coreinit::OSAlarm_Shutdown();
         GX2::_GX2DriverReset();
         nn::save::ResetToDefaultState();
@@ -1033,6 +1037,7 @@ namespace CafeSystem
         RPLLoader_UnloadAll();
 		for(auto it = s_iosuModules.rbegin(); it != s_iosuModules.rend(); ++it)
 			(*it)->TitleStop();
+        cemuLog_log(LogType::Force, "Shutdown: title modules stopped");
         // reset Cemu subsystems
         PPCRecompiler_Shutdown();
         GraphicPack2::Reset();

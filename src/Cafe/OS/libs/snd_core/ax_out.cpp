@@ -12,6 +12,12 @@
 #include "WheelAudioTiming.h"
 #include "Cafe/OS/libs/coreinit/HomeSession.h"
 #include "Cafe/NbaHomeAudio.h"
+#ifdef CEMUX_PRIVATE_DRC_LIVE_AUDIO
+#include "LiveDrcPreview.h"
+#endif
+#ifdef CEMUX_ALLY_DOUBLE_SHOT_TUNED
+#include "CafePadHomeStream.h"
+#endif
 
 namespace snd_core
 {
@@ -288,6 +294,22 @@ namespace snd_core
 	sint16 tempDRCChannelData[AX_SAMPLES_MAX * 6 * AX_FRAMES_PER_GROUP] = {};
 	sint32 tempDRCAudioBlockCounter = 0;
 
+#ifdef CEMUX_ALLY_DOUBLE_SHOT_TUNED
+	static std::array<sint16, AX_SAMPLES_PER_3MS_48KHZ * 2> s_appletTVAudio{};
+	static std::array<sint16, AX_SAMPLES_PER_3MS_48KHZ * 2> AppletStereo(const sint16* samples, sint32 count)
+	{
+		std::array<sint16, AX_SAMPLES_PER_3MS_48KHZ * 2> stereo{};
+		const auto channels = count / AX_SAMPLES_PER_3MS_48KHZ;
+		if (channels != 1 && channels != 2 && channels != 6) return stereo;
+		for (unsigned i = 0; i < AX_SAMPLES_PER_3MS_48KHZ; ++i)
+		{
+			stereo[i * 2] = samples[i * channels];
+			stereo[i * 2 + 1] = samples[i * channels + (channels > 1)];
+		}
+		return stereo;
+	}
+#endif
+
 	void AIInitDMA(sint16* sampleData, sint32 size)
 	{
 		sint32 sampleCount = size / sizeof(sint16); // sample count in total (summed up for all channels)
@@ -305,6 +327,9 @@ namespace snd_core
 		{
 			outputChannel[i] = _swapEndianS16(sampleData[i]);
 		}
+#ifdef CEMUX_ALLY_DOUBLE_SHOT_TUNED
+		if (gamepad::home_stream::applet.load()) s_appletTVAudio = AppletStereo(outputChannel, sampleCount);
+#endif
 
 		tempAudioBlockCounter++;
 		if (tempAudioBlockCounter == AX_FRAMES_PER_GROUP)
@@ -445,6 +470,22 @@ namespace snd_core
 		{
 			outputChannel[i] = _swapEndianS16(sampleData[i]);
 		}
+#ifdef CEMUX_ALLY_DOUBLE_SHOT_TUNED
+		if (const auto applet = gamepad::home_stream::applet.load(); applet && applet->view->requested.load())
+		{
+			auto stereo = AppletStereo(outputChannel, sampleCount);
+			const bool hasDRC = std::ranges::any_of(stereo, [](auto sample) { return sample != 0; });
+			// AX submits the TV mix first, then the GamePad mix for the same 3 ms frame.
+			if (stereo != s_appletTVAudio)
+				for (size_t i = 0; i < stereo.size(); ++i)
+					stereo[i] = static_cast<sint16>(std::clamp(int(stereo[i]) + s_appletTVAudio[i], -32768, 32767));
+			applet->view->WriteAudio(stereo, hasDRC);
+		}
+#endif
+#ifdef CEMUX_PRIVATE_DRC_LIVE_AUDIO
+		if (sampleCount == AX_SAMPLES_PER_3MS_48KHZ * 2)
+			gamepad::LiveDrcPreview::SubmitGamePadAudio({outputChannel, AX_SAMPLES_PER_3MS_48KHZ * 2});
+#endif
 
 		tempDRCAudioBlockCounter++;
 		if (tempDRCAudioBlockCounter == AX_FRAMES_PER_GROUP)

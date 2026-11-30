@@ -39,9 +39,7 @@ function Add-Runtime([string]$Source,[string]$Relative){
 }
 Add-Runtime $Executable 'Cemu_release.exe'
 foreach($role in 'native-home','native-manual'){
-    $helper=Join-Path $AssetsRoot ($role+'/Cemu_release.exe')
-    if(!(Test-Path -LiteralPath $helper -PathType Leaf)){$helper=$Executable}
-    Add-Runtime $helper ($role+'/Cemu_release.exe')
+    Add-Runtime $Executable ($role+'/Cemu_release.exe')
 }
 foreach($folder in 'resources','gameProfiles'){
     $root=[IO.Path]::GetFullPath((Join-Path $AssetsRoot $folder))

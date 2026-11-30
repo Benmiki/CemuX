@@ -30,6 +30,10 @@
 #include "gui/wxgui/MainWindow.h"
 #include <fmt/xchar.h>
 #include <random>
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+#include "CafePadHomeStream.h"
+#include "LiveDrcInput.h"
+#endif
 
 namespace coreinit
 {
@@ -46,8 +50,35 @@ namespace coreinit::NativeHomeSession
 		SharedSession* s_shared{};
 		HANDLE s_mapping{}, s_peer{};
 		std::wstring s_mappingName;
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+		gamepad::home_stream::Channel s_cafePadChannel;
+		std::atomic_bool s_cafePadRemote{};
+		// The window handle is owned by the wx UI thread.
+		HWND s_cafePadHiddenWindow{};
+		void UpdateLocalPad(bool remote)
+		{
+			if (s_cafePadRemote.exchange(remote) == remote || !wxTheApp) return;
+			wxTheApp->CallAfter([] {
+				auto* main = dynamic_cast<MainWindow*>(wxTheApp->GetTopWindow());
+				auto* pad = main ? main->GetPadView() : nullptr;
+				if (!pad) { s_cafePadHiddenWindow = nullptr; return; }
+				const auto handle = static_cast<HWND>(pad->GetHandle());
+				if (s_cafePadRemote.load())
+				{
+					if (pad->IsShown()) { s_cafePadHiddenWindow = handle; pad->Hide(); }
+				}
+				else if (std::exchange(s_cafePadHiddenWindow, nullptr) == handle)
+				{
+					pad->ShowWithoutActivating();
+					if (pad->IsShown()) cemuLog_log(LogType::Force, "CafePad HOME: restored local GamePad window");
+				}
+			});
+			cemuLog_log(LogType::Force, "CafePad HOME: {} GamePad output", remote ? "remote" : "local");
+		}
+#endif
 		Phase s_phase = Phase::Idle;
 		std::atomic_bool s_gameAudioSuspended{false};
+		std::atomic<std::uint64_t> s_resumeGeneration{};
 		std::atomic_bool s_gameAudioQuiescent{false};
 		ReleaseBarrier s_release;
 		HomeMenuProtocol::ActivationInput s_activation;
@@ -80,6 +111,9 @@ namespace coreinit::NativeHomeSession
 			HANDLE mapping{}, peer{};
 			std::wstring mappingName;
 			bool attempted{};
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			gamepad::home_stream::Channel cafePadChannel;
+#endif
 		} s_prepared;
 		std::uint32_t s_rumbleRevision{};
 		std::unordered_map<std::string, float> s_rumbleLevels;
@@ -123,7 +157,10 @@ namespace coreinit::NativeHomeSession
 		{
 			const auto previousDpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 			const auto& info = WindowSystem::GetWindowInfo();
-			const SurfaceLayout layout{CaptureSurface(info.canvas_main, info.window_main), CaptureSurface(info.canvas_pad, info.window_pad)};
+			SurfaceLayout layout{CaptureSurface(info.canvas_main, info.window_main), CaptureSurface(info.canvas_pad, info.window_pad)};
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			if (s_cafePadRemote.load()) layout.pad = {};
+#endif
 			if (previousDpi) SetThreadDpiAwarenessContext(previousDpi);
 			SurfaceLayout old; std::uint32_t sequence{};
 			if (!ReadLayout(*s_shared, old, sequence) || old != layout) PublishLayout(*s_shared, layout);
@@ -132,6 +169,9 @@ namespace coreinit::NativeHomeSession
 		void ShowApplet(bool visible, bool activate = true)
 		{
 			if (!wxTheApp) return;
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			if (Environment(L"CEMUX_ALLY_HOME_TEST_HELPER") == L"1") activate = false;
+#endif
 			SurfaceLayout layout; std::uint32_t sequence{};
 			if (visible && (!s_shared || !ReadLayout(*s_shared, layout, sequence))) return;
 			const auto ownerPid = s_shared ? s_shared->ownerPid : 0;
@@ -327,6 +367,10 @@ namespace coreinit::NativeHomeSession
 			s_shared->ownerPid = GetCurrentProcessId();
 			s_shared->gameTitle = CafeSystem::GetForegroundTitleId();
 			s_shared->timerFrequency = PPCTimer_getFrequency();
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			if (!Environment(L"CEMUX_ALLY_BIND").empty())
+				s_cafePadChannel = gamepad::home_stream::Attach(s_mappingName, true);
+#endif
 			UpdateControllers();
 			return true;
 		}
@@ -376,7 +420,11 @@ namespace coreinit::NativeHomeSession
 			wchar_t* original = GetEnvironmentStringsW();
 			if (!original) return false;
 			for (const wchar_t* item = original; *item; item += wcslen(item) + 1)
-				if (_wcsnicmp(item, L"CEMU_HOME_", 10) != 0)
+				if (_wcsnicmp(item, L"CEMU_HOME_", 10) != 0
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+					&& _wcsnicmp(item, L"CEMUX_ALLY_", 11) != 0 && _wcsnicmp(item, L"CEMUX_OFFLINE_DRC_", 18) != 0
+#endif
+				)
 					environment.insert(environment.end(), item, item + wcslen(item) + 1);
 			FreeEnvironmentStringsW(original);
 			auto append = [&](const std::wstring& setting) {
@@ -386,6 +434,10 @@ namespace coreinit::NativeHomeSession
 			append(L"CEMU_HOME_SESSION=" + s_mappingName);
 			append(L"CEMU_HOME_GAME_PATH=" + gamePath.wstring());
 			append(L"CEMU_HOME_GAME_SUBPATH=" + _utf8ToPath(gameSubpath).wstring());
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			if (Environment(L"CEMUX_ALLY_BIND") == L"127.0.0.1" && Environment(L"CEMUX_ALLY_HOME_CHECK") == L"1")
+				append(L"CEMUX_ALLY_HOME_TEST_HELPER=1");
+#endif
 			environment.push_back(0);
 			STARTUPINFOW startup{};
 			startup.cb = sizeof(startup);
@@ -403,6 +455,9 @@ namespace coreinit::NativeHomeSession
 		{
 			std::swap(s_shared, s_prepared.shared); std::swap(s_mapping, s_prepared.mapping);
 			std::swap(s_peer, s_prepared.peer); s_mappingName.swap(s_prepared.mappingName);
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			s_cafePadChannel.swap(s_prepared.cafePadChannel);
+#endif
 		}
 
 		void DisposePreparedApplet()
@@ -577,6 +632,7 @@ namespace coreinit::NativeHomeSession
 		Store(s_shared->controllers.dataFormats[channel], format);return true;
 	}
 	bool IsGameAudioSuspended() { return s_gameAudioSuspended.load(std::memory_order_acquire); }
+	std::uint64_t ResumeGeneration() { return s_resumeGeneration.load(std::memory_order_acquire); }
 	bool IsGameAudioQuiescent() { return s_gameAudioQuiescent.load(std::memory_order_acquire); }
 	bool KeepsGameAudioTimeline()
 	{
@@ -657,6 +713,12 @@ namespace coreinit::NativeHomeSession
 
 	void Shutdown()
 	{
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+		gamepad::home_stream::Route({}, 0);
+		gamepad::home_stream::applet.store({});
+		s_cafePadChannel.reset();
+		UpdateLocalPad(false);
+#endif
 		s_speakerControlActive.fill(false);
 		s_gameAudioSuspended.store(false, std::memory_order_release);
 		s_gameAudioQuiescent.store(false, std::memory_order_release);
@@ -669,6 +731,7 @@ namespace coreinit::NativeHomeSession
 		if (s_peer) CloseHandle(s_peer);
 		s_shared = nullptr; s_mapping = s_peer = nullptr;
 		s_child = s_parent = false; s_phase = Phase::Idle;
+		s_resumeGeneration.store(0, std::memory_order_release);
 		s_release.Reset(); s_activation.Reset(); s_resumeActivation.Reset(); s_requestedAction.store(None);
 		s_deniedActivation.Reset();
 		if (s_retainedMetadata) s_retainedMetadata->UnmountAll();
@@ -708,6 +771,9 @@ namespace coreinit::NativeHomeSession
 				cemuLog_log(LogType::Force, "HOME prototype: live owner validation failed"); CloseApplet(); return;
 			}
 			cemuLog_log(LogType::Force, "HOME prototype: native applet bound to live game {:016x}, owner PID {}", s_shared->gameTitle, s_shared->ownerPid);
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			gamepad::home_stream::applet.store(gamepad::home_stream::Attach(s_mappingName, false));
+#endif
 			BindRetainedMetadata();
 		}
 		else if (IsGameTitle(CafeSystem::GetForegroundTitleId()))
@@ -898,6 +964,20 @@ namespace coreinit::NativeHomeSession
 		}
 		if (!s_parent) return;
 		const auto now = std::chrono::steady_clock::now();
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+		const bool remotePad = gamepad::live_input::RemoteAttached();
+		UpdateLocalPad(remotePad);
+		const auto activation = s_shared && s_phase == Phase::Home ? Load(s_shared->activation) : 0;
+		const auto route = remotePad && activation ? s_cafePadChannel : nullptr;
+		gamepad::home_stream::Route(route, activation);
+		if (route)
+		{
+			const auto pad = gamepad::live_input::ReadRemote();
+			const auto touch = pad && pad->touching && Load(s_shared->shown) == activation ? gamepad::home_stream::PackTouch(
+				static_cast<unsigned>(92.0f + 3883.0f * pad->touch[0]), static_cast<unsigned>(3841.0f - 3694.0f * pad->touch[1])) : 0;
+			route->view->touch.store(touch);
+		}
+#endif
 		if (s_shared) ApplyPadRumble();
 		if (s_shared) UpdateControllers();
 		// Prepare the original applet while the game runs, never acquire foreground
@@ -1045,6 +1125,9 @@ namespace coreinit::NativeHomeSession
 		}
 		if (s_phase == Phase::Resume)
 		{
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			gamepad::home_stream::Route({}, 0);
+#endif
 			DisposePreparedApplet(); s_handoffPending = false;
 			Store(s_shared->stop, 1);
 			if (s_peer && WaitForSingleObject(s_peer, 0) == WAIT_TIMEOUT) return;
@@ -1056,6 +1139,7 @@ namespace coreinit::NativeHomeSession
 				s_gameAudioQuiescent.store(false, std::memory_order_release);
 				s_gameAudioSuspended.store(false, std::memory_order_release);
 				s_phase = Phase::Idle; s_release.Reset(); Store(s_shared->action, None); s_preloadTried = false; s_manual = false;
+				s_resumeGeneration.fetch_add(1, std::memory_order_release);
 				cemuLog_log(LogType::Force, "HOME prototype: foreground returned to the same loaded game {:016x}", CafeSystem::GetForegroundTitleId());
 				RestoreGameWindow(restoreForeground);
 			}
@@ -1087,6 +1171,7 @@ namespace coreinit::NativeHomeSession
 	bool RequestInputSettings() { return false; }
 	bool SetRemoteDataFormat(std::uint32_t, std::uint32_t) { return false; }
 	bool IsGameAudioSuspended() { return false; }
+	std::uint64_t ResumeGeneration() { return 0; }
 	bool IsGameAudioQuiescent() { return false; }
 	bool KeepsGameAudioTimeline() { return false; }
 	bool IsHelperStartup() { return false; }

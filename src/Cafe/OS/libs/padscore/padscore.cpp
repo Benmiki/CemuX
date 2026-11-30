@@ -6,6 +6,9 @@
 #include "Cafe/OS/libs/coreinit/coreinit_SystemInfo.h"
 #include "WindowSystem.h"
 #include "Cafe/OS/libs/padscore/WpadLifecycle.h"
+#include "Cafe/OS/libs/padscore/WpadHomeJoin.h"
+#include "Cafe/CafeSystem.h"
+#include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
 #include "Cafe/OS/libs/padscore/WpadSpeakerControl.h"
 #include "Cafe/OS/libs/padscore/MplsProcessing.h"
 #include "input/InputManager.h"
@@ -219,6 +222,8 @@ namespace padscore
 			uint32 speaker_ticket=0;
 
 			WpadLifecycle::Connection connection;
+			WpadLifecycle::HomeJoin homeJoin;
+			bool homeReconnect = false;
 			std::optional<uint8> mpls_mode;
 			MEMPTR<void> mpls_callback;
 			bool mpls_config_pending = false;
@@ -1175,11 +1180,25 @@ namespace padscore
 			const auto controller = GetConnectedController(i);
 			const bool live = controller != nullptr;
 			const bool was_known = channel.connection.known;
+			const bool joinTitle = !coreinit::NativeHomeSession::IsChild() && WpadLifecycle::NeedsHomeJoin(CafeSystem::GetForegroundTitleId());
+			if (joinTitle && channel.homeJoin.Poll(live, controller && controller->is_home_down(),
+				coreinit::OSIsHomeButtonMenuEnabled(), coreinit::NativeHomeSession::IsConfigured(),
+				coreinit::NativeHomeSession::IsGameAudioSuspended(), coreinit::NativeHomeSession::ResumeGeneration()) &&
+				was_known && channel.connection.connected && channel.connectCallback)
+			{
+				channel.connection.connected = false;
+				channel.connection.extension = kWAPDevNotFound;
+				channel.homeReconnect = true;
+				PPCCoreCallback(channel.connectCallback, i, WPAD_ERR_NO_CONTROLLER);
+				cemuLog_log(LogType::Force, "WPAD channel {} HOME join: re-reporting connection after HOME return", i);
+				continue;
+			}
 			if (channel.connection.Update(live))
 			{
 				// SDK clears extension callbacks on link changes. Games normally
 				// register them again from their connection callback.
-				if (was_known) channel.extension_callback = nullptr;
+				if (was_known && !(live && channel.homeReconnect)) channel.extension_callback = nullptr;
+				channel.homeReconnect = false;
 				if (!live && channel.mpls_config_inflight)
 				{
 					channel.mpls_config_inflight = false;

@@ -47,6 +47,8 @@ namespace nsyshid
 		struct DimensionsMini final
 		{
 			std::unique_ptr<FileStream> dimFile;
+			using Writer = std::function<bool(std::span<const uint8>)>;
+			Writer remoteWriter;
 			std::array<uint8, 0x2D * 0x04> data{};
 			uint8 index = 255;
 			uint8 pad = 255;
@@ -70,9 +72,12 @@ namespace nsyshid
 					  std::array<uint8, 32>& replyBuf);
 
 		bool RemoveFigure(uint8 pad, uint8 index, bool fullRemove);
+		bool CanPlaceRemoteFigure(uint8 index);
+		bool PlaceRemoteFigure(uint8 index, std::span<const uint8> bytes, DimensionsMini::Writer writer = {});
+		bool MoveRemoteFigure(uint8 from, uint8 to);
 		bool TempRemove(uint8 index);
 		bool CancelRemove(uint8 index);
-		uint32 LoadFigure(const std::array<uint8, 0x2D * 0x04>& buf, std::unique_ptr<FileStream> file, uint8 pad, uint8 index);
+		uint32 LoadFigure(const std::array<uint8, 0x2D * 0x04>& buf, std::unique_ptr<FileStream> file, uint8 pad, uint8 index, DimensionsMini::Writer writer = {});
 		bool CreateFigure(fs::path pathName, uint32 id);
 		bool MoveFigure(uint8 pad, uint8 index, uint8 oldPad, uint8 oldIndex);
 		static std::map<const uint32, const char*> GetListMinifigs();

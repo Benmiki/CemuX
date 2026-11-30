@@ -173,10 +173,12 @@ void InputAPIAddWindow::on_api_selected(wxCommandEvent& event)
 	m_controller_list->SetSelection(wxNOT_FOUND);
 
     const auto selection = m_input_api->GetStringSelection();
-	// keyboard is a special case, as theres only one device supported atm
-	if (selection == wxString::FromUTF8(to_string(InputAPI::Keyboard)))
+	if (selection == wxString::FromUTF8(to_string(InputAPI::Keyboard)) ||
+	    selection == wxString::FromUTF8(to_string(InputAPI::GamePadLink)))
 	{
-		const auto controllers = InputManager::instance().get_api_provider(InputAPI::Keyboard)->get_controllers();
+		const auto index = m_input_api->GetSelection();
+		const auto api = static_cast<wxTypeData*>(m_input_api->GetClientObject(index))->get();
+		const auto controllers = InputManager::instance().get_api_provider(api)->get_controllers();
 		if (!controllers.empty())
 		{
 			m_controller = controllers[0];

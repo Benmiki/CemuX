@@ -190,6 +190,8 @@ struct
 	// currently active Amiibo
 	bool hasActiveAmiibo;
 	fs::path amiiboPath;
+	NfpWriteback remoteWriter;
+	std::vector<uint8> remoteBytes;
 	bool hasInvalidHMAC;
 	uint32 amiiboTouchTime;
 	AmiiboRawNFCData amiiboNFCData; // raw data
@@ -1119,19 +1121,24 @@ bool nnNfp_isInitialized()
 
 bool nnNfp_touchNfcTagFromFile(const fs::path& filePath, uint32* nfcError)
 {
-	AmiiboRawNFCData rawData = { 0 };
 	auto nfcData = FileStream::LoadIntoMemory(filePath);
 	if (!nfcData)
 	{
 		*nfcError = NFC_ERROR_NO_ACCESS;
 		return false;
 	}
-	if (nfcData->size() < sizeof(AmiiboRawNFCData))
+	return nnNfp_touchNfcTagFromBytes({reinterpret_cast<const uint8*>(nfcData->data()), nfcData->size()}, filePath, nfcError);
+}
+
+bool nnNfp_touchNfcTagFromBytes(std::span<const uint8> data, const fs::path& filePath, uint32* nfcError, NfpWriteback writer)
+{
+	AmiiboRawNFCData rawData = { 0 };
+	if (data.size() < sizeof(AmiiboRawNFCData))
 	{
 		*nfcError = NFC_ERROR_INVALID_FILE_FORMAT;
 		return false;
 	}
-	memcpy(&rawData, nfcData->data(), sizeof(AmiiboRawNFCData));
+	memcpy(&rawData, data.data(), sizeof(AmiiboRawNFCData));
 
 	// verify if the file is a valid ntag215/amiibo file
 	if (rawData.dynamicLock[0] != 0x01 || rawData.dynamicLock[1] != 0x00 || rawData.dynamicLock[2] != 0x0F || rawData.dynamicLock[3] != 0xBD)
@@ -1187,6 +1194,12 @@ bool nnNfp_touchNfcTagFromFile(const fs::path& filePath, uint32* nfcError)
 		cemuLog_log(LogType::Force, "nn_nfp: Mismatch in serial checksum of scanned NFC tag");
 	}
 	nnNfpLock();
+	if (filePath.empty() && (!nfp_data.nfpIsInitialized || !nfp_data.isDetecting))
+	{
+		nnNfpUnlock();
+		*nfcError = NFC_ERROR_NO_ACCESS;
+		return false;
+	}
 	if (nfp_data.hasActiveAmiibo)
 	{
 		nnNfp_unloadAmiiboLocked();
@@ -1198,6 +1211,11 @@ bool nnNfp_touchNfcTagFromFile(const fs::path& filePath, uint32* nfcError)
 	// decrypt amiibo
 	amiiboDecrypt();
 	nfp_data.amiiboPath = filePath;
+	nfp_data.remoteWriter = std::move(writer);
+	if (nfp_data.remoteWriter)
+		nfp_data.remoteBytes.assign(data.begin(), data.end());
+	else
+		nfp_data.remoteBytes.clear();
 	nfp_data.hasActiveAmiibo = true;
 	if (nfp_data.activateEvent)
 	{
@@ -1213,7 +1231,8 @@ bool nnNfp_touchNfcTagFromFile(const fs::path& filePath, uint32* nfcError)
 bool nnNfp_writeCurrentAmiibo()
 {
 	nnNfpLock();
-	if (!nfp_data.hasActiveAmiibo)
+	if (!nfp_data.hasActiveAmiibo || (nfp_data.amiiboPath.empty() && !nfp_data.remoteWriter) ||
+		(nfp_data.remoteWriter && nfp_data.hasInvalidHMAC))
 	{
 		nnNfpUnlock();
 		return false;
@@ -1224,21 +1243,23 @@ bool nnNfp_writeCurrentAmiibo()
 	nfp_data.amiiboInternal.writeCounterLow = writeCounter & 0xFF;
 	nfp_data.amiiboInternal.writeCounterHigh = (writeCounter >> 8) & 0xFF;
 
-	// open file for writing
-	FileStream* fs = FileStream::openFile2(nfp_data.amiiboPath, true);
-	if (!fs)
-	{
-		nfp_data.amiiboInternal.writeCounterLow = (writeCounter - 1) & 0xFF;
-		nfp_data.amiiboInternal.writeCounterHigh = ((writeCounter - 1) >> 8) & 0xFF;
-		nnNfpUnlock();
-		return false;
-	}
 	// encrypt Amiibo and convert to NFC format
 	AmiiboRawNFCData nfcData;
 	amiiboEncrypt(&nfcData);
-	// write to file
-	const bool written = fs->writeData(&nfcData, sizeof(AmiiboRawNFCData)) == sizeof(AmiiboRawNFCData);
-	delete fs;
+	bool written = false;
+	if (nfp_data.remoteWriter)
+	{
+		auto updated = nfp_data.remoteBytes;
+		std::memcpy(updated.data(), &nfcData, sizeof(nfcData));
+		written = nfp_data.remoteWriter(updated);
+		if (written)
+			nfp_data.remoteBytes = std::move(updated);
+	}
+	else if (auto* file = FileStream::openFile2(nfp_data.amiiboPath, true))
+	{
+		written = file->writeData(&nfcData, sizeof(nfcData)) == sizeof(nfcData);
+		delete file;
+	}
 	if (written)
 		nfp_data.amiiboNFCData = nfcData;
 	else

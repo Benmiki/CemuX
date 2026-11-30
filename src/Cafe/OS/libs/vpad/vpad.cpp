@@ -13,6 +13,13 @@
 #include "input/InputManager.h"
 #include "input/emulated/VPADController.h"
 #include "WindowSystem.h"
+#ifdef CEMUX_PRIVATE_DRC_BIDI
+#include "LiveDrcInput.h"
+#include "input/motion/MotionHandler.h"
+#endif
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+#include "CafePadHomeStream.h"
+#endif
 
 #ifdef PUBLIC_RELASE
 #define vpadbreak() 
@@ -283,9 +290,75 @@ namespace vpad
 			// ordinary calibrated mouse/touch path for its native GamePad surface.
 			static VPADController menuTouch(0);
 			menuTouch.ReadTouchOnly(*status);
+#ifdef CEMUX_PRIVATE_CAFEPAD_HOME
+			if (const auto applet = gamepad::home_stream::applet.load(); applet && applet->view->requested.load())
+			{
+				const auto touch = applet->view->touch.load();
+				if (touch >> 31)
+					status->tpData = {static_cast<uint16>((touch >> 12) & 4095), static_cast<uint16>(touch & 4095), kTpTouchOn, kTpValid};
+				status->tpProcessed1 = status->tpProcessed2 = status->tpData;
+			}
+#endif
 			if (error) *error = VPAD_READ_ERR_NONE;
 			return 1;
 		}
+#ifdef CEMUX_PRIVATE_DRC_BIDI
+		if (channel == 0 && length && !WindowSystem::InputConfigWindowHasFocus())
+		{
+			if (const auto pad = gamepad::live_input::Read())
+			{
+				status->hold = pad->hold;
+				status->trig = pad->pressed;
+				status->release = pad->released;
+				status->leftStick = {pad->sticks[0], pad->sticks[1]};
+				status->rightStick = {pad->sticks[2], pad->sticks[3]};
+				status->dir.x = {1, 0, 0};
+				status->dir.y = {0, 1, 0};
+				status->dir.z = {0, 0, 1};
+				status->accXY = {1, 0};
+				if (pad->touching)
+				{
+					status->tpData = {static_cast<uint16>(92.0f+3883.0f*pad->touch[0]),
+						static_cast<uint16>(3841.0f-3694.0f*pad->touch[1]), kTpTouchOn, kTpValid};
+					status->tpProcessed1 = status->tpProcessed2 = status->tpData;
+				}
+				if (pad->valid)
+				{
+					static std::mutex lock;
+					static WiiUMotionHandler fusion;
+					static std::uint64_t generation, sequence;
+					static std::chrono::steady_clock::time_point last;
+					std::scoped_lock guard(lock);
+					const auto now = std::chrono::steady_clock::now();
+					if (generation != pad->generation) { generation = pad->generation; sequence = 0; fusion = {}; last = now; }
+					if (sequence < pad->sequence)
+					{
+						sequence = pad->sequence;
+						const float dt = std::clamp(std::chrono::duration<float>(now-last).count(), 0.001f, 0.025f);
+						last = now;
+						fusion.processMotionSample(dt, pad->gyro[0], pad->gyro[1], pad->gyro[2],
+							pad->acceleration[0], pad->acceleration[1], pad->acceleration[2]);
+					}
+					auto motion = fusion.getMotionSample(false);
+					float acc[3], gyro[3], angles[3], matrix[9];
+					motion.getVPADAccelerometer(acc);
+					motion.getVPADGyroChange(gyro);
+					motion.getVPADOrientation(angles);
+					motion.getVPADAttitudeMatrix(matrix);
+					status->acc = {acc[0],acc[1],acc[2]};
+					status->accMagnitude = motion.getVPADAccMagnitude();
+					status->accAcceleration = motion.getVPADAccAcceleration();
+					status->gyroChange = {gyro[0],gyro[1],gyro[2]};
+					status->gyroOrientation = {angles[0],angles[1],angles[2]};
+					status->dir.x = {matrix[0],matrix[1],matrix[2]};
+					status->dir.y = {matrix[3],matrix[4],matrix[5]};
+					status->dir.z = {matrix[6],matrix[7],matrix[8]};
+				}
+				if (error) *error = VPAD_READ_ERR_NONE;
+				return 1;
+			}
+		}
+#endif
 		const auto controller = InputManager::instance().get_vpad_controller(channel);
 		if (controller) status->batteryLevel = controller->GetBatteryLevel();
 		if (!controller)
@@ -913,6 +986,13 @@ void vpadExport_VPADControlMotor(PPCInterpreter_t* hCPU)
 		cemuLog_log(LogType::InputAPI, "VPADControlMotor() - length too high with {} of 120", length);
 		length = 120;
 	}
+#ifdef CEMUX_PRIVATE_DRC_BIDI
+	if (channel == 0 && gamepad::live_input::Motor(reinterpret_cast<const std::uint8_t*>(pattern), length))
+	{
+		osLib_returnFromFunction(hCPU, 0);
+		return;
+	}
+#endif
 
 	if (const auto controller = InputManager::instance().get_vpad_controller(channel))
 	{
@@ -939,6 +1019,13 @@ void vpadExport_VPADStopMotor(PPCInterpreter_t* hCPU)
 {
 	ppcDefineParamU32(channel, 0);
 	cemuLog_log(LogType::InputAPI, "VPADStopMotor({})", channel);
+#ifdef CEMUX_PRIVATE_DRC_BIDI
+	if (channel == 0 && gamepad::live_input::Motor(nullptr, 0))
+	{
+		osLib_returnFromFunction(hCPU, 0);
+		return;
+	}
+#endif
 
 	if (const auto controller = InputManager::instance().get_vpad_controller(channel))
 	{

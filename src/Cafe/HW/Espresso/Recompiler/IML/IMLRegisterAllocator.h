@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 
 // container for storing a set of register indices
 // specifically optimized towards storing typical range of physical register indices (expected to be below 64)
@@ -121,6 +122,8 @@ struct IMLRegisterAllocatorParameters
 	IMLPhysRegisterSet perTypePhysPool[stdx::to_underlying(IMLRegFormat::TYPE_COUNT)];
 	std::unordered_map<IMLRegID, IMLName> regIdToName;
 	bool reloadBranchLiveIns{false};
+	const std::atomic_bool* cancelRequested{nullptr};
+	bool IsCancelled() const { return cancelRequested && cancelRequested->load(std::memory_order_relaxed); }
 };
 
-void IMLRegisterAllocator_AllocateRegisters(ppcImlGenContext_t* ppcImlGenContext, IMLRegisterAllocatorParameters& raParam);
+bool IMLRegisterAllocator_AllocateRegisters(ppcImlGenContext_t* ppcImlGenContext, IMLRegisterAllocatorParameters& raParam);

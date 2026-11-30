@@ -40,6 +40,7 @@
 #include "wxgui/input/panels/GuitarHeroLiveInputPanel.h"
 #include "wxgui/input/settings/WiimoteControllerSettings.h"
 #include "util/EventService.h"
+#include "input/GamePadLinkSession.h"
 
 #include "resource/embedded/resources.h"
 
@@ -401,6 +402,10 @@ void InputSettings2::update_state()
 	page_data.m_profile_status->Hide();
 
 	EmulatedControllerPtr emulated_controller = page_data.m_controller;
+	const bool remote_session = input::gamepad_link::IsRuntimePad(emulated_controller);
+	page_data.m_emulated_controller->Enable(!remote_session);
+	page_data.m_emulated_controller->SetToolTip(remote_session ?
+		_("Double Shot owns the GamePad while connected. Disconnect it before changing controller type. Mappings remain editable.") : wxString{});
 	auto has_controllers = false;
 
 	// update emulated
@@ -572,6 +577,24 @@ void InputSettings2::on_controller_changed()
 			}
 		}
 	}
+}
+
+bool InputSettings2::verify_remote_setup()
+{
+	on_controller_changed();
+	const auto& page = get_current_page_data();
+	const auto source = get_active_controller();
+	if (!input::gamepad_link::IsRuntimePad(page.m_controller) || !source ||
+		source->api() != InputAPI::GamePadLink || !source->is_connected() || !source->has_position()) return false;
+	const auto state = source->raw_state();
+	const bool received = state.buttons.GetButtonState(kButton1) && state.buttons.GetButtonState(kButton4) &&
+		source->get_position().x > 0.99f && source->get_position().y > 0.99f;
+	if (received)
+	{
+		page.m_controller->set_mapping(VPADController::kButtonId_ZL, source, kButton10);
+		return InputManager::instance().save(0);
+	}
+	return false;
 }
 
 void InputSettings2::on_notebook_page_changed(wxBookCtrlEvent& event)
@@ -1034,6 +1057,7 @@ void InputSettings2::on_controller_settings(wxCommandEvent& event)
 	case InputAPI::WGIRawController:
 	case InputAPI::SDLController:
 	case InputAPI::DSUClient:
+	case InputAPI::GamePadLink:
 	{
 		DefaultControllerSettings wnd(this, wxGetMousePosition() + wxSize(5, 5), controller);
 		wnd.ShowModal();

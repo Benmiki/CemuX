@@ -10,6 +10,7 @@ namespace coreinit::NativeHomeSession
 	bool RequestInputSettings();
 	bool SetRemoteDataFormat(std::uint32_t channel, std::uint32_t format);
 	bool IsGameAudioSuspended();
+	std::uint64_t ResumeGeneration();
 	bool KeepsGameAudioTimeline();
 	bool IsGameAudioQuiescent();
 	bool IsHelperStartup();

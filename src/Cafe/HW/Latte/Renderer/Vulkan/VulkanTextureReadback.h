@@ -5,6 +5,10 @@ class LatteTextureReadbackInfoVk : public LatteTextureReadbackInfo
 {
 public:
 	LatteTextureReadbackInfoVk(VkDevice device, LatteTextureView* textureView);
+#ifdef CEMUX_PRIVATE_DRC_CAPTURE
+	LatteTextureReadbackInfoVk(VkDevice device, LatteTextureView* textureView, uint32 rawBytes)
+		: LatteTextureReadbackInfo(textureView), m_device(device) { m_image_size = rawBytes; }
+#endif
 	~LatteTextureReadbackInfoVk();
 
 	static uint32 GetImageSize(LatteTextureView* textureView);
