@@ -140,6 +140,7 @@ The list is taken from the contributors shown on Cemu's GitHub repository on 202
   - Canonical Wii remote name matching (`CanonicalWiiName`).
   - Keeping a rejected link key until the remote is rediscovered (`keyRejected`).
   - Bond-order slot assignment (`preferred_slot()` and `UsbBluetoothHost::Devices()`) and inquiry class decoding (`UsbBluetoothTrace.h`).
+  - The Pair Wii Remote (SYNC) button and the adapter status line with a pairing countdown in Input Settings (CemuX v1.2.1, `InputSettings2.cpp`).
   - Accepting unknown callers with a peripheral class, the name check over the link (`onLink`), the alternate PIN (`altPin`), and ignoring connection requests until ready, which also helps clone remotes.
 
 CemuX is not an official Cemu release and is not affiliated with or supported by the Cemu project.

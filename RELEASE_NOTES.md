@@ -1,3 +1,10 @@
+# CemuX v1.2.1 Update (Windows x64)
+
+- Added a **Pair Wii Remote (SYNC)** button in Input Settings for USB Bluetooth passthrough. It searches for 30 seconds with long scans; press the red SYNC button on the remote while it searches.
+- Added an adapter status line under the adapter row, with a live countdown while the SYNC search runs.
+- These two Input Settings changes are adapted from [LuismaSP89/Cemu](https://github.com/LuismaSP89/Cemu) (MPL-2.0). Thank you to LuismaSP89. See [CONTRIBUTORS.md](CONTRIBUTORS.md).
+- No other behavior changes from v1.2.0.
+
 # CemuX v1.2.0 Update (Windows x64, 2026-11-24)
 
 - Fixed Wii Party U's secondary-module code invalidation without removing its videos.
