@@ -8,6 +8,8 @@ CemuX is a Windows x64 Wii U emulator derived from Cemu. It adds game fixes, nat
 
 CemuX is a separate build derived from Cemu, the Wii U emulator created by Exzap and the Cemu developers and contributors. Their work is the foundation of this project, and their copyright notices, license and credits are kept intact. CemuX is not an official Cemu release and is not affiliated with or supported by the Cemu project, so please do not ask them for help with it.
 
+The people who have contributed to Cemu are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 ## Download
 
 Get the latest zip from [Releases](../../releases), extract it somewhere safe, and run `CemuX.exe`. Keep `resources`, `gameProfiles`, `native-home`, `native-manual` and `cafe-au-lait` beside it.
