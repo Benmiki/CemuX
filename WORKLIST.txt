@@ -25,11 +25,11 @@ VERIFICATION
   native mapping/recompiler cancellation, secondary RPL ranges, controller
   protocols, HOME IPC and retained game-specific policies/title isolation.
 - Rebuilt-title startup checks are not full gameplay/campaign or original-
-  failing-scene replays. Physical third-party Wii Remote pairing is unverified.
+  failing-scene replays. Third-party Wii Remote pairing is verified (clone remote with three official remotes, reported by LuismaSP89).
 
 FOLLOW-UPS
 1. Confirm the newest native HOME view on the Ally.
-2. Test third-party Wii Remote pairing when suitable hardware is available.
+2. (Done) Third-party Wii Remote pairing verified.
 3. Test a physical camera with the melonDSX DSi configuration when available.
 4. AzaharX's separate audio-buffering experiment remains unverified; do not
    treat melonDSX's accepted audio fix as an AzaharX listening confirmation.

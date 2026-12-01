@@ -26,7 +26,7 @@
   "MainIdentityLanReconnect": "PASS with the shipped receiver",
   "PolicyChecks": 6064,
   "BinaryStringsPatched": false,
-  "ThirdPartyPairing": "UNVERIFIED",
+  "ThirdPartyPairing": "VERIFIED (clone remote with three official remotes, reported by LuismaSP89)",
   "LocalBuildPathsInCachedDependencies": false,
   "DolphinBarLifecycleAndOrder": "USER_VERIFIED",
   "NativeHomeCycles": 2,

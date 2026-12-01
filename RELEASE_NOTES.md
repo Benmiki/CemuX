@@ -9,7 +9,7 @@
 
 **Credit:** the Mario Party 10 HOME re-report, USB Bluetooth SYNC window and link-key handling, remote name matching, rejected-key retention, bond-order slots and unknown-caller/clone-remote pairing changes in this release are adapted from [LuismaSP89/Cemu](https://github.com/LuismaSP89/Cemu) (MPL-2.0). Thank you to LuismaSP89. See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
-DolphinBar and dedicated USB passthrough connection/SYNC/reconnect ordering were user-tested. Third-party pairing remains unverified. The newest native HOME stream passed two automated real-title video/audio/resume cycles; a fresh Ally visual confirmation is still pending. Targeted tests are not a full gameplay replay of every supported title.
+DolphinBar and dedicated USB passthrough connection/SYNC/reconnect ordering were user-tested. Third-party Wii Remote pairing is now verified: a clone remote pairs and reconnects alongside three official remotes on a Nintendo/Broadcom adapter (057e:0305), as reported by LuismaSP89. The newest native HOME stream passed two automated real-title video/audio/resume cycles; a fresh Ally visual confirmation is still pending. Targeted tests are not a full gameplay replay of every supported title.
 
 Run `tools/test-cemux-regressions.ps1` for the self-contained source checks. Pass `-Executable` with a rebuilt CemuX executable to include the native controller/profile/recompiler checks. These checks do not open physical controller providers or capture a camera/microphone.
 
