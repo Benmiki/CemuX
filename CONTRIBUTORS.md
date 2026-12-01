@@ -132,4 +132,14 @@ The list is taken from the contributors shown on Cemu's GitHub repository on 202
 - [Haxorzz](https://github.com/Haxorzz)
 - [yeah-its-gloria](https://github.com/yeah-its-gloria)
 
+## CemuX contributors
+
+- [LuismaSP89](https://github.com/LuismaSP89): the CemuX v1.2.0 Wii Remote and USB Bluetooth passthrough changes below are adapted from [LuismaSP89/Cemu](https://github.com/LuismaSP89/Cemu) (MPL-2.0), a fork that started from CemuX's own Wii Remote work. Thank you.
+  - Mario Party 10: disconnect/connect re-report on HOME so the game adds the remote, keeping the extension callback (`padscore.cpp`).
+  - USB Bluetooth SYNC: 5.12 s inquiries inside a 30 s SYNC window, and link key types 0/4/5/6 (`UsbBluetoothProtocol.h`).
+  - Canonical Wii remote name matching (`CanonicalWiiName`).
+  - Keeping a rejected link key until the remote is rediscovered (`keyRejected`).
+  - Bond-order slot assignment (`preferred_slot()` and `UsbBluetoothHost::Devices()`) and inquiry class decoding (`UsbBluetoothTrace.h`).
+  - Accepting unknown callers with a peripheral class, the name check over the link (`onLink`), the alternate PIN (`altPin`), and ignoring connection requests until ready, which also helps clone remotes.
+
 CemuX is not an official Cemu release and is not affiliated with or supported by the Cemu project.
