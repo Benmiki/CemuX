@@ -89,6 +89,8 @@ public:
  MotionSample virtual_report_sample(const std::shared_ptr<ControllerBase>& source) const;
  bool gyro_pointer() const { return m_gyro_pointer.load(); }
  void set_gyro_pointer(bool enabled) { if(m_gyro_pointer.exchange(enabled)!=enabled) m_recenter=true; }
+ bool hold_pointer_edges() const { return m_hold_edges.load(); }
+ void set_hold_pointer_edges(bool enabled) { m_hold_edges=enabled; }
  bool sideways() const { return m_sideways.load(); }
  unsigned corrections() const { return m_corrections.load(); }
  void set_corrections(unsigned flags) { m_corrections=flags & 31u; }
@@ -96,6 +98,7 @@ public:
  void set_pointer_speed(int speed) { m_speed=std::clamp(speed,25,300); }
 private:
  std::atomic<bool> m_gyro_pointer{true}, m_correct_axes{true}, m_sideways{false}, m_recenter{true};
+ std::atomic<bool> m_hold_edges{true};
  std::atomic<unsigned> m_corrections{0};
  std::atomic<int> m_speed{100};
  std::mutex m_aim_mutex;

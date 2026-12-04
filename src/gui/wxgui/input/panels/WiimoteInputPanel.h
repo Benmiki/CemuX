@@ -22,6 +22,7 @@ public:
 private:
 	wxInputDraw* m_draw;
  wxCheckBox* m_gyro;
+ wxCheckBox* m_hold_edges;
  wxCheckBox* m_correct_axes;
  wxCheckBox* m_invert[5];
  wxSlider* m_gyro_speed;

@@ -67,6 +67,10 @@ WiimoteInputPanel::WiimoteInputPanel(wxWindow* parent)
  gyro_row->Add(new wxStaticText(this,wxID_ANY,"Sensitivity"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
  m_gyro_speed=new wxSlider(this,wxID_ANY,100,25,300); gyro_row->Add(m_gyro_speed,1,wxALL|wxEXPAND,3);
  main_sizer->Add(gyro_row,0,wxEXPAND);
+ m_hold_edges=new wxCheckBox(this,wxID_ANY,"Keep gyro pointer visible at edges");
+ m_hold_edges->SetValue(true);
+ m_hold_edges->SetToolTip("Keep the virtual IR pointer visible when aiming beyond screen edges. Disable for normal off-screen tracking loss.");
+ main_sizer->Add(m_hold_edges,0,wxALL,3);
  auto* invert_row=new wxBoxSizer(wxHORIZONTAL);
  m_correct_axes=new wxCheckBox(this,wxID_ANY,"Correct motion axes"); m_correct_axes->SetValue(true);
  m_correct_axes->SetToolTip("Use the corrected Wii Remote coordinate mapping for SDL motion. Disable to compare stock CemuX upright motion.");
@@ -273,6 +277,7 @@ void WiimoteInputPanel::on_timer(const EmulatedControllerPtr& emulated_controlle
 
 		wiimote->set_device_type(m_device_type);
         wiimote->set_gyro_pointer(m_gyro->GetValue());
+        wiimote->set_hold_pointer_edges(m_hold_edges->GetValue());
         wiimote->set_correct_motion_axes(m_correct_axes->GetValue());
         wiimote->set_pointer_speed(m_gyro_speed->GetValue());
         unsigned flags=0; for(unsigned i=0;i<5;++i) if(m_invert[i]->GetValue()) flags|=1u<<i;
@@ -298,6 +303,7 @@ void WiimoteInputPanel::load_controller(const EmulatedControllerPtr& emulated_co
 		const auto wiimote = std::dynamic_pointer_cast<WiimoteController>(emulated_controller);
 		wxASSERT(wiimote);
 		set_active_device_type(wiimote->get_device_type());
+        m_hold_edges->SetValue(wiimote->hold_pointer_edges());
         m_gyro->SetValue(wiimote->gyro_pointer()); m_correct_axes->SetValue(wiimote->correct_motion_axes()); m_gyro_speed->SetValue(wiimote->pointer_speed());
         for(unsigned i=0;i<5;++i) m_invert[i]->SetValue((wiimote->corrections()&(1u<<i))!=0);
 	}

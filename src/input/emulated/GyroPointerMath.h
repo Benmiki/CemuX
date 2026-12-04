@@ -52,5 +52,14 @@ inline bool edgeVisible(const Aim& aim, VirtualPointerMath::Point displayed) {
     return !outside(aim.raw.x,displayed.x) && !outside(aim.raw.y,displayed.y);
 }
 // Avoid exact +/-1 in the high-level report; some games use strict bounds.
-inline float reportCoordinate(float v) { return std::clamp(v,.001f,.999f); }
+inline float reportCoordinate(float v, bool holdEdges=false) {
+    const float margin = holdEdges ? .015f : .001f;
+    return std::clamp(v, margin, 1.f-margin);
+}
+// With edge hold enabled, crossing the virtual screen rectangle is not a
+// tracking loss. Still hide if the controller points away or pose is invalid.
+inline bool trackingVisible(const Aim& aim, VirtualPointerMath::Point displayed, bool holdEdges) {
+    if (!aim.forward || !std::isfinite(aim.raw.x) || !std::isfinite(aim.raw.y)) return false;
+    return holdEdges || edgeVisible(aim, displayed);
+}
 }

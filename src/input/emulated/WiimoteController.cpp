@@ -147,6 +147,7 @@ void WiimoteController::load(const pugi::xml_node& node)
 {
 	base_type::load(node);
  set_gyro_pointer(node.child("gyro_pointer").text().as_bool(true));
+ set_hold_pointer_edges(node.child("gyro_hold_edges").text().as_bool(true));
  set_correct_motion_axes(node.child("correct_motion_axes").text().as_bool(true));
  set_corrections(node.child("gyro_corrections").text().as_uint(0));
  set_pointer_speed(node.child("gyro_speed").text().as_int(100));
@@ -159,6 +160,7 @@ void WiimoteController::save(pugi::xml_node& node)
 {
 	base_type::save(node);
  node.append_child("gyro_pointer").text().set(gyro_pointer());
+ node.append_child("gyro_hold_edges").text().set(hold_pointer_edges());
  node.append_child("correct_motion_axes").text().set(correct_motion_axes());
  node.append_child("gyro_corrections").text().set(corrections());
  node.append_child("gyro_speed").text().set(pointer_speed());
@@ -273,7 +275,7 @@ WiimoteController::VirtualAim WiimoteController::update_virtual_aim(bool kpad)
  auto previous=m_last_kpad_aim;
  m_aim+=(glm::vec2(aim.point.x,aim.point.y)-m_aim)*(1.f-std::exp(-dt/.025f));
  if(kpad) m_last_kpad_aim=m_aim;
- return {true,GyroPointerMath::edgeVisible(aim,{m_aim.x,m_aim.y}),m_aim,previous,glm::vec2(aim.horizon.x,aim.horizon.y)};
+ return {true,GyroPointerMath::trackingVisible(aim,{m_aim.x,m_aim.y},hold_pointer_edges()),m_aim,previous,glm::vec2(aim.horizon.x,aim.horizon.y)};
 }
 void WiimoteController::update_orientation_toggle()
 {

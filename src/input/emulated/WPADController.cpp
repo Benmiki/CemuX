@@ -370,7 +370,8 @@ void WPADController::WPADRead(WPADStatus_t* status)
                 m_data_format == kDataFormat_FREESTYLE_ACC_DPD || m_data_format == kDataFormat_MPLS) {
                 const auto aim = virtual_remote->update_virtual_aim(false);
                 if (aim.active) {
-                    const auto dots = VirtualWPADMath::dots(aim.pos.x, aim.pos.y, aim.visible);
+                    const bool holdEdges = virtual_remote->hold_pointer_edges();
+                    const auto dots = VirtualWPADMath::dots(GyroPointerMath::reportCoordinate(aim.pos.x,holdEdges), GyroPointerMath::reportCoordinate(aim.pos.y,holdEdges), aim.visible);
                     for (size_t i = 0; i < dots.size(); ++i) {
                         status->obj[i].x = dots[i].x; status->obj[i].y = dots[i].y;
                         status->obj[i].size = dots[i].pixels; status->obj[i].traceId = dots[i].id;
@@ -601,7 +602,8 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 		status.dpd_valid_fg = 2;
         if (aim.active) { status.horizon = {aim.horizon.x, aim.horizon.y}; status.dist = 0.2f * 1023.f / (2.f * 0.38386404f * 160.f); }
 
-		const auto position = aim.active ? glm::vec2(GyroPointerMath::reportCoordinate(aim.pos.x), GyroPointerMath::reportCoordinate(aim.pos.y)) : get_position();
+		const bool holdEdges = aim.active && virtual_remote->hold_pointer_edges();
+        const auto position = aim.active ? glm::vec2(GyroPointerMath::reportCoordinate(aim.pos.x,holdEdges), GyroPointerMath::reportCoordinate(aim.pos.y,holdEdges)) : get_position();
 
 		const auto pos = (position * 2.0f) - 1.0f;
 		status.pos.x = pos.x;
@@ -609,7 +611,7 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 
 		if (visibility == PositionVisibility::FULL)
 		{
-			const auto delta = aim.active ? (position - glm::vec2(GyroPointerMath::reportCoordinate(aim.previous.x), GyroPointerMath::reportCoordinate(aim.previous.y))) * 2.0f : position - get_prev_position();
+			const auto delta = aim.active ? (position - glm::vec2(GyroPointerMath::reportCoordinate(aim.previous.x,holdEdges), GyroPointerMath::reportCoordinate(aim.previous.y,holdEdges))) * 2.0f : position - get_prev_position();
 			status.vec.x = delta.x;
 			status.vec.y = delta.y;
 			status.speed = glm::length(delta);
