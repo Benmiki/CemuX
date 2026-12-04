@@ -56,24 +56,36 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/cemux-vcpkg-binaries
-          key: cemux-vcpkg-win2022-static-v2-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
+          key: cemux-vcpkg-win2022-static-v3-fc3be1e-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
           restore-keys: |
-            cemux-vcpkg-win2022-static-v2-${{ steps.meta.outputs.tree }}-
+            cemux-vcpkg-win2022-static-v3-fc3be1e-${{ steps.meta.outputs.tree }}-
       - name: Replace incomplete vendored vcpkg with full pinned checkout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'dependencies/vcpkg'
-          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
-          if ($baseline -notmatch '^[0-9a-f]{40}$') { throw 'Invalid vcpkg baseline' }
+          $revision = 'fc3be1e' # Registry snapshot containing all four required versions
           if (Test-Path $vcpkg) { Remove-Item -LiteralPath $vcpkg -Recurse -Force }
           git clone --no-checkout --no-tags https://github.com/microsoft/vcpkg.git $vcpkg
           if ($LASTEXITCODE -ne 0) { throw 'Full vcpkg clone failed' }
-          git -C $vcpkg checkout --detach $baseline
+          git -C $vcpkg checkout --detach $revision
           if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg checkout failed' }
+          $baseline = git -C $vcpkg rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $baseline -notmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve registry revision' }
+          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
+          $manifest.'builtin-baseline' = $baseline
+          $manifest | ConvertTo-Json -Depth 100 | Set-Content vcpkg.json -Encoding utf8NoBOM
+          foreach ($entry in @(@('sdl3','3.4.2'), @('fmt','12.1.0'), @('wxwidgets','3.3.1'), @('glslang','15.1.0'))) {
+            $name = $entry[0]
+            $version = $entry[1]
+            $registry = Get-Content (Join-Path $vcpkg "versions/$($name.Substring(0,1))-/$name.json") -Raw | ConvertFrom-Json
+            $port = $registry.versions | Where-Object { $_.version -eq $version -and $_.'port-version' -eq 0 } | Select-Object -First 1
+            if (!$port) { throw "Missing registry version: $name $version" }
+            git -C $vcpkg cat-file -e "$($port.'git-tree')^{tree}"
+            if ($LASTEXITCODE -ne 0) { throw "Missing registry tree: $name $version" }
+          }
           git -C $vcpkg fsck --connectivity-only
           if ($LASTEXITCODE -ne 0) { throw 'Incomplete vcpkg Git object database' }
-          Get-Item -LiteralPath (Join-Path $vcpkg 'scripts/tls12-download.exe') -ErrorAction Stop
           Get-Item -LiteralPath (Join-Path $vcpkg 'scripts/buildsystems/vcpkg.cmake') -ErrorAction Stop
       - name: Bootstrap vcpkg
         shell: cmd
@@ -91,6 +103,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'CemuX CMake configuration failed' }
       # Save the dependency cache before the emulator is compiled, so a C++
       # compilation error does not force the next attempt to rebuild the libs.
+      - name: Upload dependency diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-diagnostics
+          path: |
+            build-cemux/vcpkg-manifest-install.log
+            dependencies/vcpkg/buildtrees/**/*.log
+          if-no-files-found: ignore
       - name: Save compiled dependencies
         if: steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
