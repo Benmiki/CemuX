@@ -11,6 +11,8 @@
 #include "input/emulated/ClassicController.h"
 #include "input/emulated/ProController.h"
 #include "input/emulated/WiimoteController.h"
+#include "input/emulated/WiimoteReportMath.h"
+#include "input/emulated/VirtualWPADMath.h"
 #include "Cafe/OS/libs/coreinit/HomeSession.h"
 #include <cstring>
 
@@ -198,13 +200,15 @@ void WPADController::WPADRead(WPADStatus_t* status)
 		return;
 	}
 	controllers_update_states();
+ auto* virtual_remote=dynamic_cast<WiimoteController*>(this);
+ if(virtual_remote) virtual_remote->update_orientation_toggle();
 	uint32 button = 0;
 	for (uint32 i = 1; i < get_highest_mapping_id(); ++i)
 	{
 		if (is_mapping_down(i))
 		{
 			const uint32 value = get_emulated_button_flag(m_data_format, i);
-			button |= value;
+			button |= virtual_remote ? virtual_remote->orient_button(value) : value;
 		}
 	}
 
@@ -342,6 +346,40 @@ void WPADController::WPADRead(WPADStatus_t* status)
 		cemu_assert(false);
 	}
 
+    // Only the SDL-backed virtual remote is affected. Keep CemuX's native
+    // remote reports and its HOME/menu bridge unchanged.
+    if (virtual_remote) {
+        if (auto sensor = virtual_remote->virtual_sensor()) {
+            if (sensor->use_motion()) {
+                auto report = WiimoteReportMath::build(virtual_remote->virtual_report_sample(sensor));
+                status->accX = VirtualWPADMath::acceleration(report.rawAcc[0]);
+                status->accY = VirtualWPADMath::acceleration(report.rawAcc[1]);
+                status->accZ = VirtualWPADMath::acceleration(report.rawAcc[2]);
+                if (m_data_format == kDataFormat_MPLS) {
+                    auto* mp = static_cast<WPADMPStatus_t*>(status);
+                    // Approximate the native provider's nominal zero point and
+                    // delta representation; high-level KPAD uses fused pose.
+                    // Native parser mapping: pitch/yaw are negative raw axes,
+                    // roll is positive; KPAD negates parser pitch/yaw/roll.
+                    mp->pitch = VirtualWPADMath::cemuxGyro(report.rate[0]);
+                    mp->yaw = VirtualWPADMath::cemuxGyro(report.rate[1]);
+                    mp->roll = VirtualWPADMath::cemuxGyro(-report.rate[2]);
+                }
+            }
+            if (m_data_format == kDataFormat_CORE_ACC_DPD || m_data_format == kDataFormat_CORE_ACC_DPD_FULL ||
+                m_data_format == kDataFormat_FREESTYLE_ACC_DPD || m_data_format == kDataFormat_MPLS) {
+                const auto aim = virtual_remote->update_virtual_aim(false);
+                if (aim.active) {
+                    const auto dots = VirtualWPADMath::dots(aim.pos.x, aim.pos.y, aim.visible);
+                    for (size_t i = 0; i < dots.size(); ++i) {
+                        status->obj[i].x = dots[i].x; status->obj[i].y = dots[i].y;
+                        status->obj[i].size = dots[i].pixels; status->obj[i].traceId = dots[i].id;
+                        status->obj[i].padding = 0;
+                    }
+                }
+            }
+        }
+    }
 	status->dev = get_device_type();
 	status->err = WPAD_ERR_NONE;
 }
@@ -381,12 +419,14 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 	}
 
 	controllers_update_states();
+ auto* virtual_remote=dynamic_cast<WiimoteController*>(this);
+ if(virtual_remote) virtual_remote->update_orientation_toggle();
 	for (uint32 i = 1; i < get_highest_mapping_id(); ++i)
 	{
 		if (is_mapping_down(i))
 		{
 			const uint32 value = get_emulated_button_flag(m_data_format, i);
-			*hold |= value;
+			*hold |= virtual_remote ? virtual_remote->orient_button(value) : value;
 		}
 	}
 
@@ -540,12 +580,28 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 			}
 		}
 	}
-	auto visibility = GetPositionVisibility();
-	if (has_position() && visibility != PositionVisibility::NONE)
+ if(virtual_remote && (virtual_remote->correct_motion_axes() || virtual_remote->sideways() || (virtual_remote->corrections() & 7u))) if(auto sensor=virtual_remote->virtual_sensor(); sensor && sensor->use_motion()) {
+  auto motion=virtual_remote->virtual_report_sample(sensor);
+  auto report=WiimoteReportMath::build(motion);
+  status.acc={report.acc[0],report.acc[1],report.acc[2]};
+  status.acc_value=motion.getVPADAccMagnitude(); status.acc_speed=motion.getVPADAccAcceleration();
+  status.accVertical={report.down[0],report.down[1]};
+  if(is_mpls_attached()) {
+   status.mpls.mpls={report.rate[0],report.rate[1],report.rate[2]};
+   status.mpls.angle={report.angle[0],report.angle[1],report.angle[2]};
+   status.mpls.dir.X={report.dir[0],report.dir[1],report.dir[2]};
+   status.mpls.dir.Y={report.dir[3],report.dir[4],report.dir[5]};
+   status.mpls.dir.Z={report.dir[6],report.dir[7],report.dir[8]};
+  }
+ }
+ auto aim=virtual_remote?virtual_remote->update_virtual_aim():WiimoteController::VirtualAim{};
+ auto visibility = aim.active?(aim.visible?PositionVisibility::FULL:PositionVisibility::NONE):GetPositionVisibility();
+	if ((aim.active || has_position()) && visibility != PositionVisibility::NONE)
 	{
 		status.dpd_valid_fg = 2;
+        if (aim.active) { status.horizon = {aim.horizon.x, aim.horizon.y}; status.dist = 0.2f * 1023.f / (2.f * 0.38386404f * 160.f); }
 
-		const auto position = get_position();
+		const auto position = aim.active?aim.pos:get_position();
 
 		const auto pos = (position * 2.0f) - 1.0f;
 		status.pos.x = pos.x;
@@ -553,7 +609,7 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 
 		if (visibility == PositionVisibility::FULL)
 		{
-			const auto delta = position - get_prev_position();
+			const auto delta = aim.active ? (position - aim.previous) * 2.0f : position - get_prev_position();
 			status.vec.x = delta.x;
 			status.vec.y = delta.y;
 			status.speed = glm::length(delta);

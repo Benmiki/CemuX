@@ -60,6 +60,20 @@ WiimoteInputPanel::WiimoteInputPanel(wxWindow* parent)
 	extensions_sizer->Add(m_classic);
 
 	main_sizer->Add(horiz_main_sizer, 0, wxEXPAND | wxALL, 5);
+ auto* gyro_row=new wxBoxSizer(wxHORIZONTAL);
+ m_gyro=new wxCheckBox(this,wxID_ANY,"Gyro pointer (SDL)"); m_gyro->SetValue(true); m_gyro->SetToolTip("Use the SDL controller gyro directly as a Wii Remote IR pointer. Enable motion in controller settings for acceleration and MotionPlus.");
+ gyro_row->Add(m_gyro,0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ gyro_row->Add(new wxStaticText(this,wxID_ANY,"R3: center | L3: sideways"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ gyro_row->Add(new wxStaticText(this,wxID_ANY,"Sensitivity"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ m_gyro_speed=new wxSlider(this,wxID_ANY,100,25,300); gyro_row->Add(m_gyro_speed,1,wxALL|wxEXPAND,3);
+ main_sizer->Add(gyro_row,0,wxEXPAND);
+ auto* invert_row=new wxBoxSizer(wxHORIZONTAL);
+ m_correct_axes=new wxCheckBox(this,wxID_ANY,"Correct motion axes"); m_correct_axes->SetValue(true);
+ m_correct_axes->SetToolTip("Use the corrected Wii Remote coordinate mapping for SDL motion. Disable to compare stock CemuX upright motion.");
+ invert_row->Add(m_correct_axes,0,wxALL,3);
+ const char* labels[]={"Invert pitch","Invert roll","Invert yaw","Invert IR X","Invert IR Y"};
+ for(unsigned i=0;i<5;++i){m_invert[i]=new wxCheckBox(this,wxID_ANY,labels[i]);invert_row->Add(m_invert[i],0,wxALL,3);}
+ main_sizer->Add(invert_row,0,wxEXPAND);
 	main_sizer->Add(new wxStaticLine(this), 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 5);
 
 	m_item_sizer = new wxGridBagSizer();
@@ -258,6 +272,11 @@ void WiimoteInputPanel::on_timer(const EmulatedControllerPtr& emulated_controlle
 		wxASSERT(wiimote);
 
 		wiimote->set_device_type(m_device_type);
+        wiimote->set_gyro_pointer(m_gyro->GetValue());
+        wiimote->set_correct_motion_axes(m_correct_axes->GetValue());
+        wiimote->set_pointer_speed(m_gyro_speed->GetValue());
+        unsigned flags=0; for(unsigned i=0;i<5;++i) if(m_invert[i]->GetValue()) flags|=1u<<i;
+        wiimote->set_corrections(flags);
 	}
 
 	InputPanel::on_timer(emulated_controller, controller);
@@ -279,5 +298,7 @@ void WiimoteInputPanel::load_controller(const EmulatedControllerPtr& emulated_co
 		const auto wiimote = std::dynamic_pointer_cast<WiimoteController>(emulated_controller);
 		wxASSERT(wiimote);
 		set_active_device_type(wiimote->get_device_type());
+        m_gyro->SetValue(wiimote->gyro_pointer()); m_correct_axes->SetValue(wiimote->correct_motion_axes()); m_gyro_speed->SetValue(wiimote->pointer_speed());
+        for(unsigned i=0;i<5;++i) m_invert[i]->SetValue((wiimote->corrections()&(1u<<i))!=0);
 	}
 }

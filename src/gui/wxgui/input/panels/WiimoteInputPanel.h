@@ -21,6 +21,10 @@ public:
 
 private:
 	wxInputDraw* m_draw;
+ wxCheckBox* m_gyro;
+ wxCheckBox* m_correct_axes;
+ wxCheckBox* m_invert[5];
+ wxSlider* m_gyro_speed;
 
 	WPADDeviceType m_device_type = kWAPDevCore;
 	void set_active_device_type(WPADDeviceType type);

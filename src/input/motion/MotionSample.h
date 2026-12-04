@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include "util/math/vector3.h"
 #include "util/math/quaternion.h"
 
@@ -127,6 +129,52 @@ public:
 		m_accMagnitude = sqrtf(m_acc[0] * m_acc[0] + m_acc[1] * m_acc[1] + m_acc[2] * m_acc[2]);
 	}
 
+    void applyWiimoteOrientation(bool sideways, bool pitch, bool roll, bool yaw)
+    {
+        if (!sideways && !pitch && !roll && !yaw) return;
+        Quaternionf q(m_q[0], m_q[1], m_q[2], m_q[3]);
+        const Quaternionf neutral(0.70710678f,0.70710678f,0,0);
+        const Quaternionf inverseNeutral(0.70710678f,-0.70710678f,0,0);
+        const float norm = q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z;
+        if (!std::isfinite(norm) || norm < 0.000001f) q = neutral;
+        q.NormalizeXYZW();
+        if (pitch || roll || yaw)
+        {
+            const auto before = q.GetVectorZ();
+            auto relative = inverseNeutral * q;
+            if (pitch) { relative.x=-relative.x; m_gyro[0]=-m_gyro[0]; }
+            if (yaw)   { relative.y=-relative.y; m_gyro[1]=-m_gyro[1]; }
+            if (roll)  { relative.z=-relative.z; m_gyro[2]=-m_gyro[2]; }
+            q = neutral * relative;
+            q.NormalizeXYZW();
+            const auto after = q.GetVectorZ();
+            // Correct the gravity component; do not turn a lift into a downward swing.
+            m_acc[0] += after.x-before.x;
+            m_acc[1] += after.y-before.y;
+            m_acc[2] += after.z-before.z;
+        }
+        if (sideways)
+        {
+            // Left-facing sideways grip: rotate local axes about the pad's
+            // face normal Y (not its forward axis Z). Inverse pose and vector
+            // transforms must agree: (x,y,z) -> (z,y,-x).
+            q *= Quaternionf(0.70710678f, 0.0f,-0.70710678f,0.0f);
+            const float ax=m_acc[0], gx=m_gyro[0];
+            m_acc[0]=m_acc[2]; m_acc[2]=-ax;
+            m_gyro[0]=m_gyro[2]; m_gyro[2]=-gx;
+        }
+        q.NormalizeXYZW();
+        m_q[0]=q.w; m_q[1]=q.x; m_q[2]=q.y; m_q[3]=q.z;
+        m_accMagnitude = sqrtf(m_acc[0]*m_acc[0]+m_acc[1]*m_acc[1]+m_acc[2]*m_acc[2]);
+        const float yawAngle=atan2f(2*(q.z*q.y+q.w*q.x),1-2*(q.x*q.x+q.y*q.y));
+        const float pitchAngle=asinf(std::clamp(2*(q.z*q.x-q.y*q.w),-1.0f,1.0f));
+        const float rollAngle=atan2f(2*(q.z*q.w+q.x*q.y),1-2*(q.w*q.w+q.x*q.x));
+        m_orientation[0]=_radToOrientation(-yawAngle)-0.5f;
+        m_orientation[1]=_radToOrientation(-pitchAngle)-0.5f;
+        m_orientation[2]=_radToOrientation(rollAngle);
+    }
+
+    void getQuaternion(float q[4]) const { for(int i=0;i<4;++i) q[i]=m_q[i]; }
 	void getVPADOrientation(float orientation[3])
 	{
 		orientation[0] = m_orientation[0];

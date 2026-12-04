@@ -1,6 +1,10 @@
 #include "input/emulated/WiimoteController.h"
 
 #include "input/api/Controller.h"
+#include "Cafe/HW/Latte/Core/LatteOverlay.h"
+#ifdef HAS_SDL
+#include <SDL3/SDL_gamepad.h>
+#endif
 #include "input/api/Wiimote/NativeWiimoteController.h"
 
 WiimoteController::WiimoteController(size_t player_index)
@@ -10,6 +14,7 @@ WiimoteController::WiimoteController(size_t player_index)
 
 void WiimoteController::set_device_type(WPADDeviceType device_type)
 {
+	if (m_device_type == device_type) return;
 	m_device_type = device_type;
 	m_data_format = get_default_data_format();
 }
@@ -141,6 +146,10 @@ glm::vec2 WiimoteController::get_trigger() const
 void WiimoteController::load(const pugi::xml_node& node)
 {
 	base_type::load(node);
+ set_gyro_pointer(node.child("gyro_pointer").text().as_bool(true));
+ set_correct_motion_axes(node.child("correct_motion_axes").text().as_bool(true));
+ set_corrections(node.child("gyro_corrections").text().as_uint(0));
+ set_pointer_speed(node.child("gyro_speed").text().as_int(100));
 
 	if (const auto value = node.child("device_type"))
 		m_device_type = ConvertString<WPADDeviceType>(value.child_value());
@@ -149,6 +158,10 @@ void WiimoteController::load(const pugi::xml_node& node)
 void WiimoteController::save(pugi::xml_node& node)
 {
 	base_type::save(node);
+ node.append_child("gyro_pointer").text().set(gyro_pointer());
+ node.append_child("correct_motion_axes").text().set(correct_motion_axes());
+ node.append_child("gyro_corrections").text().set(corrections());
+ node.append_child("gyro_speed").text().set(pointer_speed());
 
 	node.append_child("device_type").append_child(pugi::node_pcdata).set_value(fmt::format("{}", (int)m_device_type).c_str());
 }
@@ -223,3 +236,66 @@ std::string_view WiimoteController::get_button_name(ButtonId id)
 }
 
 
+
+std::shared_ptr<ControllerBase> WiimoteController::virtual_sensor() const
+{
+ std::shared_lock lock(m_mutex);
+ for(const auto& c:m_controllers) if(c->api()==InputAPI::Wiimote) return {};
+ for(const auto& c:m_controllers) if(c->api()==InputAPI::SDLController && c->is_connected() && c->has_motion()) return c;
+ return {};
+}
+MotionSample WiimoteController::virtual_report_sample(const std::shared_ptr<ControllerBase>& source) const
+{
+ auto sample=source->get_motion_sample();
+ auto flags=corrections();
+ sample.applyWiimoteOrientation(sideways(),flags&1,flags&2,flags&4);
+ return sample;
+}
+WiimoteController::VirtualAim WiimoteController::update_virtual_aim(bool kpad)
+{
+ auto source=gyro_pointer()?virtual_sensor():nullptr;
+ std::lock_guard lock(m_aim_mutex);
+ if(!source) { m_ready=false; m_sensor.reset(); m_center_held=false; return {}; }
+ bool center=false;
+#ifdef HAS_SDL
+ center=source->get_state().buttons.GetButtonState(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+#endif
+ if(m_recenter.exchange(false) || (center&&!m_center_held) || m_sensor.lock()!=source) m_ready=false;
+ m_sensor=source; m_center_held=center;
+ float q[4]{}; source->get_motion_sample().getQuaternion(q);
+ GyroPointerMath::Quaternion pose{q[0],q[1],q[2],q[3]};
+ if(!GyroPointerMath::normalize(pose)) return {true,false,m_aim,m_aim};
+ auto now=std::chrono::steady_clock::now();
+ float dt=std::clamp(std::chrono::duration<float>(now-m_aim_time).count(),0.f,.05f); m_aim_time=now;
+ if(!m_ready) {m_center=pose; m_ready=true; m_aim=m_last_kpad_aim={.5f,.5f}; return {true,true,m_aim,m_aim};}
+ auto flags=corrections();
+ auto aim=GyroPointerMath::project(m_center,pose,pointer_speed(),pointer_speed(),flags&8,flags&16);
+ auto previous=m_last_kpad_aim;
+ m_aim+=(glm::vec2(aim.point.x,aim.point.y)-m_aim)*(1.f-std::exp(-dt/.025f));
+ if(kpad) m_last_kpad_aim=m_aim;
+ return {true,aim.visible,m_aim,previous,glm::vec2(aim.horizon.x,aim.horizon.y)};
+}
+void WiimoteController::update_orientation_toggle()
+{
+ auto source=virtual_sensor(); bool down=false;
+#ifdef HAS_SDL
+ if(source) down=source->get_state().buttons.GetButtonState(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+#endif
+ std::lock_guard lock(m_aim_mutex);
+ if(down&&!m_toggle_held) { bool next=!sideways(); m_sideways=next; m_recenter=true; LatteOverlay_pushNotification(fmt::format("Wii Remote {}: {}",player_index()+1,next?"Sideways":"Upright"),2500); }
+ if(!source && sideways()) { m_sideways=false; m_recenter=true; }
+ m_toggle_held=down;
+}
+uint32 WiimoteController::orient_button(uint32 flag) const
+{
+ if(!sideways() || !virtual_sensor()) return flag;
+ const auto dev=get_device_type();
+ if(dev==kWAPDevClassic || dev==kWAPDevMPLSClassic) return flag;
+ switch(flag) {
+ case kWPADButton_Up:return kWPADButton_Right;
+ case kWPADButton_Right:return kWPADButton_Down;
+ case kWPADButton_Down:return kWPADButton_Left;
+ case kWPADButton_Left:return kWPADButton_Up;
+ default:return flag;
+ }
+}

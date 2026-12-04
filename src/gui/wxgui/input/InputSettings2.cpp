@@ -1,6 +1,9 @@
 #include "wxgui/input/InputSettings2.h"
 
 #include <wx/gbsizer.h>
+#include <wx/scrolwin.h>
+#include <wx/display.h>
+#include <algorithm>
 
 #include "input/InputManager.h"
 #include "input/api/Wiimote/WiimoteControllerProvider.h"
@@ -75,7 +78,7 @@ using wxControllerPageData = wxCustomData<ControllerPage>;
 
 
 InputSettings2::InputSettings2(wxWindow* parent)
-	: wxDialog(parent, wxID_ANY, _("Input settings"))
+	: wxDialog(parent, wxID_ANY, _("Input settings"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX)
 {
 	this->SetSizeHints(wxDefaultSize, wxDefaultSize);
 
@@ -151,7 +154,8 @@ InputSettings2::InputSettings2(wxWindow* parent)
 	m_notebook = new wxNotebook(this, wxID_ANY);
 	for(size_t i = 0; i < InputManager::kMaxController; ++i)
 	{
-		auto* page = new wxPanel(m_notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+		auto* page = new wxScrolledWindow(m_notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxHSCROLL | wxVSCROLL);
+        page->SetScrollRate(12, 12);
 		page->SetClientObject(nullptr); // force internal type to client object
 		m_notebook->AddPage(page, formatWxString(_("Controller {}"), i + 1));
 	}
@@ -173,10 +177,17 @@ InputSettings2::InputSettings2(wxWindow* parent)
 
 	panel->Show();
 	first_page->Layout();
+    static_cast<wxScrolledWindow*>(first_page)->FitInside();
 
 	SetSizer(sizer);
 	Layout();
-	Fit();
+    Fit();
+    const auto area = wxDisplay(0u).GetClientArea();
+    auto initial = GetSize();
+    initial.SetWidth(std::min(std::max(initial.GetWidth(), 900), std::max(320, area.GetWidth()-60)));
+    initial.SetHeight(std::min(std::max(initial.GetHeight(), 700), std::max(320, area.GetHeight()-80)));
+    SetSize(initial);
+    SetMinSize(wxSize(std::min(550, initial.GetWidth()), std::min(350, initial.GetHeight())));
 
     panel->Hide();
 
@@ -374,6 +385,7 @@ wxWindow* InputSettings2::initialize_page(size_t index)
 
 	page->SetSizer(sizer);
 	page->Layout();
+    static_cast<wxScrolledWindow*>(page)->FitInside();
 
 	page->SetClientObject(new wxCustomData(page_data));
 
@@ -553,8 +565,7 @@ void InputSettings2::update_state()
 		panel->Show();
 		page->wxWindowBase::Layout();
 		page->wxWindow::Update();
-		if (type == EmulatedController::Guitar)
-			Fit();
+		static_cast<wxScrolledWindow*>(page)->FitInside();
 	}
 }
 

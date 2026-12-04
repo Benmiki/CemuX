@@ -407,7 +407,8 @@ void padscoreExport_WPADGetInfoAsync(PPCInterpreter_t* hCPU)
 	{
 		if (const auto controller = padscore::GetConnectedController(channel))
 		{
-			wpadInfo->dpd = controller->has_position() ? TRUE : FALSE;
+			const auto* virtual_remote = dynamic_cast<const WiimoteController*>(controller.get());
+            wpadInfo->dpd = (controller->has_position() || (virtual_remote && virtual_remote->virtual_pointer_available())) ? TRUE : FALSE;
 			wpadInfo->speaker = padscore::WPADIsSpeakerEnabled(channel);
 			wpadInfo->attach = controller->get_device_type() == kWAPDevCore ? FALSE : TRUE;
 			wpadInfo->lowBat = padscore::BatteryLevel(channel) <= 1 ? TRUE : FALSE;
@@ -505,7 +506,8 @@ void padscoreExport_WPADGetInfo(PPCInterpreter_t* hCPU)
 	{
 		if (const auto controller = padscore::GetConnectedController(channel))
 		{
-			wpadInfo->dpd = controller->has_position() ? TRUE : FALSE;
+			const auto* virtual_remote = dynamic_cast<const WiimoteController*>(controller.get());
+            wpadInfo->dpd = (controller->has_position() || (virtual_remote && virtual_remote->virtual_pointer_available())) ? TRUE : FALSE;
 			wpadInfo->speaker = padscore::WPADIsSpeakerEnabled(channel);
 			wpadInfo->attach = controller->get_device_type() == kWAPDevCore ? FALSE : TRUE;
 			wpadInfo->lowBat = padscore::BatteryLevel(channel) <= 1 ? TRUE : FALSE;
@@ -792,7 +794,8 @@ sint32 _KPADRead(uint32 channel, KPADStatus_t* samplingBufs, uint32 length, bety
 			processing.Apply(angle, dir);
 			const float dt = static_cast<float>(timeDif) / coreinit::EspressoTime::GetTimerClock();
 			processing.Correct(dir, {samplingBufs->acc.x, samplingBufs->acc.y, samplingBufs->acc.z}, dt,
-				samplingBufs->dpd_valid_fg == 2 && padscore::g_padscore.controller_data[channel].dpd_enabled,
+				samplingBufs->dpd_valid_fg == 2 && padscore::g_padscore.controller_data[channel].dpd_enabled &&
+                    !(dynamic_cast<WiimoteController*>(controller.get()) && static_cast<WiimoteController*>(controller.get())->virtual_pointer_available()),
 				{samplingBufs->pos.x, samplingBufs->pos.y}, {samplingBufs->horizon.x, samplingBufs->horizon.y});
 			mp.angle = {angle[0], angle[1], angle[2]};
 			mp.dir.X = {dir[0][0], dir[0][1], dir[0][2]};

@@ -1,6 +1,11 @@
 #pragma once
 
 #include "input/emulated/WPADController.h"
+#include "input/emulated/GyroPointerMath.h"
+#include <algorithm>
+#include <chrono>
+#include <atomic>
+#include <mutex>
 
 class WiimoteController : public WPADController
 {
@@ -72,6 +77,32 @@ public:
 	bool is_b_down() const override { return is_mapping_down(kButtonId_B); }
 	bool is_home_down() const override { return is_mapping_down(kButtonId_Home); }
 
+public:
+ struct VirtualAim { bool active=false, visible=false; glm::vec2 pos{.5f,.5f}, previous{.5f,.5f}, horizon{1.f,0.f}; };
+ VirtualAim update_virtual_aim(bool kpad=true);
+ void update_orientation_toggle();
+ uint32 orient_button(uint32 flag) const;
+ std::shared_ptr<ControllerBase> virtual_sensor() const;
+ bool virtual_pointer_available() const { return gyro_pointer() && bool(virtual_sensor()); }
+ bool correct_motion_axes() const { return m_correct_axes.load(); }
+ void set_correct_motion_axes(bool enabled) { m_correct_axes=enabled; }
+ MotionSample virtual_report_sample(const std::shared_ptr<ControllerBase>& source) const;
+ bool gyro_pointer() const { return m_gyro_pointer.load(); }
+ void set_gyro_pointer(bool enabled) { if(m_gyro_pointer.exchange(enabled)!=enabled) m_recenter=true; }
+ bool sideways() const { return m_sideways.load(); }
+ unsigned corrections() const { return m_corrections.load(); }
+ void set_corrections(unsigned flags) { m_corrections=flags & 31u; }
+ int pointer_speed() const { return m_speed.load(); }
+ void set_pointer_speed(int speed) { m_speed=std::clamp(speed,25,300); }
 private:
+ std::atomic<bool> m_gyro_pointer{true}, m_correct_axes{true}, m_sideways{false}, m_recenter{true};
+ std::atomic<unsigned> m_corrections{0};
+ std::atomic<int> m_speed{100};
+ std::mutex m_aim_mutex;
+ bool m_center_held=false, m_toggle_held=false, m_ready=false;
+ std::weak_ptr<ControllerBase> m_sensor;
+ GyroPointerMath::Quaternion m_center{};
+ glm::vec2 m_aim{.5f,.5f}, m_last_kpad_aim{.5f,.5f};
+ std::chrono::steady_clock::time_point m_aim_time{};
 	WPADDeviceType m_device_type = kWAPDevCore;
 };
