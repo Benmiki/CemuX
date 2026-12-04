@@ -56,8 +56,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/cemux-vcpkg-binaries
-          key: cemux-vcpkg-win2022-static-v3-fc3be1e-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
+          key: cemux-vcpkg-win2022-static-v4-fc3be1e-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
           restore-keys: |
+            cemux-vcpkg-win2022-static-v4-fc3be1e-${{ steps.meta.outputs.tree }}-
             cemux-vcpkg-win2022-static-v3-fc3be1e-${{ steps.meta.outputs.tree }}-
       - name: Replace incomplete vendored vcpkg with full pinned checkout
         shell: pwsh
@@ -94,30 +95,62 @@ jobs:
           if errorlevel 1 exit /b 1
           if not exist dependencies\vcpkg\vcpkg.exe exit /b 1
           dependencies\vcpkg\vcpkg.exe version
-      - name: Configure CemuX and install dependencies
+      - name: Check packaging inputs and share libusb target
         shell: pwsh
         run: |
-          $build = Join-Path $env:GITHUB_WORKSPACE 'build-cemux'
-          $runtime = Join-Path $build 'runtime'
-          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 -T host=x64 "-DCEMU_RUNTIME_OUTPUT_DIRECTORY:PATH=$runtime" '-DVCPKG_INSTALL_OPTIONS=--clean-after-build'
-          if ($LASTEXITCODE) { throw 'CemuX CMake configuration failed' }
-      # Save the dependency cache before the emulator is compiled, so a C++
-      # compilation error does not force the next attempt to rebuild the libs.
-      - name: Upload dependency diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: dependency-diagnostics
-          path: |
-            build-cemux/vcpkg-manifest-install.log
-            dependencies/vcpkg/buildtrees/**/*.log
-          if-no-files-found: ignore
-      - name: Save compiled dependencies
-        if: steps.restore.outputs.cache-hit != 'true'
+          $ErrorActionPreference = 'Stop'
+          foreach ($path in @('Build-CemuX.ps1','bin/resources','bin/gameProfiles','tools/cafe-au-lait/PackageRuntime.ps1','tools/cafe-au-lait/pc/Launcher.cs','tools/cafe-au-lait/SD-card','src/resource/logo_icon.ico','LICENSE.txt','DOUBLE_SHOT.md','WORKLIST.txt','externals/double-shot/private-source/DrhEncoder.cpp')) {
+            if (!(Test-Path -LiteralPath $path)) { throw "Missing source/package input: $path" }
+          }
+          $cafe = 'src/Cafe/CMakeLists.txt'
+          $input = 'src/input/CMakeLists.txt'
+          $cafeText = Get-Content -LiteralPath $cafe -Raw
+          $inputText = Get-Content -LiteralPath $input -Raw
+          $oldCafe = 'pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)'
+          $newCafe = 'pkg_check_modules(libusb REQUIRED IMPORTED_TARGET GLOBAL libusb-1.0)'
+          $oldInput = 'target_link_libraries(CemuInput PRIVATE libusb::libusb Crypt32)'
+          $newInput = 'target_link_libraries(CemuInput PRIVATE PkgConfig::libusb Crypt32)'
+          if (!$cafeText.Contains($oldCafe) -or !$inputText.Contains($oldInput)) { throw 'Unexpected CMake source; refusing to patch' }
+          $cafeText.Replace($oldCafe,$newCafe) | Set-Content -LiteralPath $cafe -Encoding utf8NoBOM
+          $inputText.Replace($oldInput,$newInput) | Set-Content -LiteralPath $input -Encoding utf8NoBOM
+      - name: Install dependencies independently of CMake
+        id: deps
+        shell: pwsh
+        run: |
+          $root = $env:GITHUB_WORKSPACE
+          $build = Join-Path $root 'build-cemux'
+          New-Item -ItemType Directory -Force -Path $build | Out-Null
+          $vcpkg = Join-Path $root 'dependencies/vcpkg/vcpkg.exe'
+          & $vcpkg install '--triplet=x64-windows-static' '--host-triplet=x64-windows' "--x-manifest-root=$root" "--x-install-root=$build/vcpkg_installed" "--overlay-ports=$root/dependencies/vcpkg_overlay_ports_win" "--overlay-ports=$root/dependencies/vcpkg_overlay_ports" --clean-after-build 2>&1 | Tee-Object -FilePath "$build/vcpkg-manifest-install.log"
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency installation failed' }
+      - name: Check dependency cache contents
+        id: cache-content
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'cemux-vcpkg-binaries'
+          $archives = @(Get-ChildItem -LiteralPath $cache -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
+          Write-Host "Binary archives: $($archives.Count)"
+          if ($archives.Count -gt 0) { 'populated=true' >> $env:GITHUB_OUTPUT }
+      - name: Save complete dependency cache before CMake
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.cache-content.outputs.populated == 'true' && steps.restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/cemux-vcpkg-binaries
           key: ${{ steps.restore.outputs.cache-primary-key }}
+      - name: Save partial dependencies if installation fails
+        if: ${{ !cancelled() && steps.deps.outcome == 'failure' && steps.cache-content.outputs.populated == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cemux-vcpkg-binaries
+          key: ${{ steps.restore.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Configure CemuX using installed dependencies
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build-cemux'
+          $runtime = Join-Path $build 'runtime'
+          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 -T host=x64 "-DCEMU_RUNTIME_OUTPUT_DIRECTORY:PATH=$runtime" '-DVCPKG_MANIFEST_INSTALL=OFF' '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_HOST_TRIPLET=x64-windows' "-DVCPKG_INSTALLED_DIR:PATH=$build/vcpkg_installed"
+          if ($LASTEXITCODE -ne 0) { throw 'CemuX CMake configuration failed' }
       - name: Compile and package CemuX
         shell: pwsh
         run: |
@@ -136,3 +169,14 @@ jobs:
           name: CemuX-Gyro-Windows-x64
           path: artifacts/CemuX-Gyro/
           if-no-files-found: error
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cemux-build-diagnostics
+          path: |
+            build-cemux/vcpkg-manifest-install.log
+            build-cemux/CMakeCache.txt
+            build-cemux/CMakeFiles/CMakeConfigureLog.yaml
+            dependencies/vcpkg/buildtrees/**/*.log
+          if-no-files-found: ignore
