@@ -88,13 +88,13 @@ jobs:
             git -C $vcpkg fetch --no-tags https://github.com/microsoft/vcpkg.git $baseline
             if ($LASTEXITCODE) { throw 'vcpkg baseline unavailable' }
           }
-      - name: Bootstrap vcpkg
+      - name: Restore pinned vcpkg downloader
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'dependencies/vcpkg'
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
-          # The CemuX source archive omits the upstream binary downloader.
-          $helper = Join-Path $vcpkg 'scripts/tls12-download.exe'
-          if (!(Test-Path $helper)) {
+          git -C $vcpkg restore --source=$baseline --worktree -- scripts/tls12-download.exe
+          Get-Item -LiteralPath (Join-Path $vcpkg 'scripts/tls12-download.exe') -ErrorAction Stop
+      - name: Bootstrap vcpkg
+        shell: cmd
 
