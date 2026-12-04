@@ -91,39 +91,10 @@ jobs:
       - name: Bootstrap vcpkg
         shell: pwsh
         run: |
-          & .\dependencies\vcpkg\bootstrap-vcpkg.bat -disableMetrics
-          if ($LASTEXITCODE) { throw 'vcpkg bootstrap failed' }
-      - name: Configure CemuX and install dependencies
-        shell: pwsh
-        run: |
-          $build = Join-Path $env:GITHUB_WORKSPACE 'build-cemux'
-          $runtime = Join-Path $build 'runtime'
-          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 -T host=x64 "-DCEMU_RUNTIME_OUTPUT_DIRECTORY:PATH=$runtime" '-DVCPKG_INSTALL_OPTIONS=--clean-after-build'
-          if ($LASTEXITCODE) { throw 'CemuX CMake configuration failed' }
-      # Save the dependency cache before the emulator is compiled, so a C++
-      # compilation error does not force the next attempt to rebuild the libs.
-      - name: Save compiled dependencies
-        if: steps.restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/cemux-vcpkg-binaries
-          key: ${{ steps.restore.outputs.cache-primary-key }}
-      - name: Compile and package CemuX
-        shell: pwsh
-        run: |
-          $build = Join-Path $env:GITHUB_WORKSPACE 'build-cemux'
-          $release = Join-Path $env:GITHUB_WORKSPACE 'artifacts/CemuX-Gyro'
-          # Use the original CemuX packaging script; it also builds the HOME,
-          # manual helpers and Cafe au Lait runtime from the same executable.
-          & .\Build-CemuX.ps1 -BuildDirectory $build -ReleaseDirectory $release
-          if (!(Test-Path (Join-Path $release 'CemuX.exe'))) { throw 'Missing CemuX.exe' }
-          foreach ($name in 'resources','gameProfiles','native-home','native-manual','cafe-au-lait') {
-            if (!(Test-Path (Join-Path $release $name))) { throw "Missing release folder: $name" }
-          }
-      - name: Upload complete Windows package
-        uses: actions/upload-artifact@v6
-        with:
-          name: CemuX-Gyro-Windows-x64
-          path: artifacts/CemuX-Gyro/
-          if-no-files-found: error
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'dependencies/vcpkg'
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          # The CemuX source archive omits the upstream binary downloader.
+          $helper = Join-Path $vcpkg 'scripts/tls12-download.exe'
+          if (!(Test-Path $helper)) {
 
