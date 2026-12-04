@@ -273,7 +273,7 @@ WiimoteController::VirtualAim WiimoteController::update_virtual_aim(bool kpad)
  auto previous=m_last_kpad_aim;
  m_aim+=(glm::vec2(aim.point.x,aim.point.y)-m_aim)*(1.f-std::exp(-dt/.025f));
  if(kpad) m_last_kpad_aim=m_aim;
- return {true,aim.visible,m_aim,previous,glm::vec2(aim.horizon.x,aim.horizon.y)};
+ return {true,GyroPointerMath::edgeVisible(aim,{m_aim.x,m_aim.y}),m_aim,previous,glm::vec2(aim.horizon.x,aim.horizon.y)};
 }
 void WiimoteController::update_orientation_toggle()
 {

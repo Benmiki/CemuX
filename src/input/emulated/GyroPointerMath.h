@@ -14,7 +14,7 @@ inline Vec rotate(Quaternion q, Vec v) {
     const Vec t{2*(q.y*v.z-q.z*v.y),2*(q.z*v.x-q.x*v.z),2*(q.x*v.y-q.y*v.x)};
     return {v.x+q.w*t.x+q.y*t.z-q.z*t.y,v.y+q.w*t.y+q.z*t.x-q.x*t.z,v.z+q.w*t.z+q.x*t.y-q.y*t.x};
 }
-struct Aim { VirtualPointerMath::Point point{.5f,.5f}; bool visible=false; VirtualPointerMath::Point horizon{1.f,0.f}; };
+struct Aim { VirtualPointerMath::Point point{.5f,.5f}; bool visible=false; VirtualPointerMath::Point horizon{1.f,0.f}; VirtualPointerMath::Point raw{.5f,.5f}; bool forward=false; };
 // Cemu's SDL fusion frame has world +Z aligned with gravity (DOWN).
 // The controller's top edge is local +Z, face normal is local -Y.
 // Choose a stable aiming ray once at recenter, independent of Wii report axes.
@@ -37,6 +37,20 @@ inline Aim project(Quaternion center, Quaternion pose, int speedX, int speedY, b
     const float hx=currentRight.x*rx+currentRight.y*ry, hy=currentRight.z;
     const float hn=std::hypot(hx,hy);
     const auto horizon=hn>.0001f ? VirtualPointerMath::Point{hx/hn,hy/hn} : VirtualPointerMath::Point{1.f,0.f};
-    return {{std::clamp(.5f+(invertX?-px:px),0.f,1.f),std::clamp(.5f+(invertY?-py:py),0.f,1.f)},ahead>0 && std::abs(px)<=.5f && std::abs(py)<=.5f,horizon};
+    const VirtualPointerMath::Point raw{.5f+(invertX?-px:px),.5f+(invertY?-py:py)};
+    return {{std::clamp(raw.x,0.f,1.f),std::clamp(raw.y,0.f,1.f)},ahead>0 && std::abs(px)<=.5f && std::abs(py)<=.5f,horizon,raw,ahead>0};
 }
+// Keep tracking through the exact border and until the displayed (smoothed)
+// pointer catches up to an off-screen aim. No change to the aiming filter.
+inline bool edgeVisible(const Aim& aim, VirtualPointerMath::Point displayed) {
+    if (!aim.forward || !std::isfinite(aim.raw.x) || !std::isfinite(aim.raw.y)) return false;
+    constexpr float tolerance=.01f, reached=.005f;
+    const auto outside=[](float raw,float shown) {
+        return (raw < -tolerance && shown <= reached) ||
+               (raw > 1.f+tolerance && shown >= 1.f-reached);
+    };
+    return !outside(aim.raw.x,displayed.x) && !outside(aim.raw.y,displayed.y);
+}
+// Avoid exact +/-1 in the high-level report; some games use strict bounds.
+inline float reportCoordinate(float v) { return std::clamp(v,.001f,.999f); }
 }

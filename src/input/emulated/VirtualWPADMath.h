@@ -8,7 +8,7 @@ struct Dot { uint16_t x, y, pixels; uint8_t id; };
 inline std::array<Dot,4> dots(float x,float y,bool visible,bool partial=false) {
     std::array<Dot,4> out; out.fill({1023,1023,0,0xff});
     if (!visible || !std::isfinite(x) || !std::isfinite(y)) return out;
-    const int cx=std::lround((1-std::clamp(x,0.f,1.f))*863+80);
+    const int cx=std::lround((1-std::clamp(x,0.f,1.f))*862+80);
     const auto cy=static_cast<uint16_t>(std::lround(std::clamp(y,0.f,1.f)*767));
     out[0]={static_cast<uint16_t>(cx-80),cy,8,0};
     if (!partial) out[1]={static_cast<uint16_t>(cx+80),cy,8,1};
