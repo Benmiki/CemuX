@@ -56,42 +56,25 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/cemux-vcpkg-binaries
-          key: cemux-vcpkg-win2022-static-v1-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
+          key: cemux-vcpkg-win2022-static-v2-${{ steps.meta.outputs.tree }}-${{ steps.meta.outputs.image }}-${{ hashFiles('vcpkg.json', 'dependencies/vcpkg_overlay_ports/**', 'dependencies/vcpkg_overlay_ports_win/**', 'CMakeLists.txt') }}
           restore-keys: |
-            cemux-vcpkg-win2022-static-v1-${{ steps.meta.outputs.tree }}-
-      - name: Restore vcpkg registry Git metadata
+            cemux-vcpkg-win2022-static-v2-${{ steps.meta.outputs.tree }}-
+      - name: Replace incomplete vendored vcpkg with full pinned checkout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'dependencies/vcpkg'
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
-          # CemuX vendors vcpkg as ordinary source files, not necessarily a
-          # submodule. Versioned ports (e.g. glslang) need the upstream Git trees.
-          # Restore their history without replacing the vendored working tree.
-          if (!(Test-Path (Join-Path $vcpkg '.git'))) {
-            git -C $vcpkg init
-            if ($LASTEXITCODE) { throw 'vcpkg git init failed' }
-            git -C $vcpkg remote add origin https://github.com/microsoft/vcpkg.git
-            if ($LASTEXITCODE) { throw 'vcpkg remote setup failed' }
-            git -C $vcpkg config remote.origin.promisor true
-            git -C $vcpkg config remote.origin.partialclonefilter blob:none
-            git -C $vcpkg fetch --no-tags --filter=blob:none origin $baseline
-            if ($LASTEXITCODE) { throw 'vcpkg registry baseline fetch failed' }
-            git -C $vcpkg reset --mixed --no-refresh FETCH_HEAD
-            if ($LASTEXITCODE) { throw 'vcpkg registry baseline setup failed' }
-          }
-          git -C $vcpkg cat-file -e "${baseline}^{commit}"
-          if ($LASTEXITCODE) {
-            git -C $vcpkg fetch --no-tags https://github.com/microsoft/vcpkg.git $baseline
-            if ($LASTEXITCODE) { throw 'vcpkg baseline unavailable' }
-          }
-      - name: Restore pinned vcpkg downloader
-        shell: pwsh
-        run: |
-          $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'dependencies/vcpkg'
-          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
-          git -C $vcpkg restore --source=$baseline --worktree -- scripts/tls12-download.exe
+          if ($baseline -notmatch '^[0-9a-f]{40}$') { throw 'Invalid vcpkg baseline' }
+          if (Test-Path $vcpkg) { Remove-Item -LiteralPath $vcpkg -Recurse -Force }
+          git clone --no-checkout --no-tags https://github.com/microsoft/vcpkg.git $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'Full vcpkg clone failed' }
+          git -C $vcpkg checkout --detach $baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg checkout failed' }
+          git -C $vcpkg fsck --connectivity-only
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete vcpkg Git object database' }
           Get-Item -LiteralPath (Join-Path $vcpkg 'scripts/tls12-download.exe') -ErrorAction Stop
+          Get-Item -LiteralPath (Join-Path $vcpkg 'scripts/buildsystems/vcpkg.cmake') -ErrorAction Stop
       - name: Bootstrap vcpkg
         shell: cmd
         run: |
