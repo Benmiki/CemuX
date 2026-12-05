@@ -581,11 +581,12 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 			}
 		}
 	}
- if(virtual_remote && (virtual_remote->correct_motion_axes() || virtual_remote->sideways() || (virtual_remote->corrections() & 7u))) if(auto sensor=virtual_remote->virtual_sensor(); sensor && sensor->use_motion()) {
+ if(virtual_remote) if(auto sensor=virtual_remote->virtual_sensor(); sensor && sensor->use_motion()) {
   auto motion=virtual_remote->virtual_report_sample(sensor);
   auto report=WiimoteReportMath::build(motion);
-  status.acc={report.acc[0],report.acc[1],report.acc[2]};
   status.acc_value=motion.getVPADAccMagnitude(); status.acc_speed=motion.getVPADAccAcceleration();
+  if (virtual_remote->correct_motion_axes() || virtual_remote->sideways() || (virtual_remote->corrections() & 7u)) {
+  status.acc={report.acc[0],report.acc[1],report.acc[2]};
   status.accVertical={report.down[0],report.down[1]};
   if(is_mpls_attached()) {
    status.mpls.mpls={report.rate[0],report.rate[1],report.rate[2]};
@@ -593,6 +594,11 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
    status.mpls.dir.X={report.dir[0],report.dir[1],report.dir[2]};
    status.mpls.dir.Y={report.dir[3],report.dir[4],report.dir[5]};
    status.mpls.dir.Z={report.dir[6],report.dir[7],report.dir[8]};
+  }
+  } else {
+   float acc[3]; motion.getAccelerometer(acc);
+   status.acc={acc[0],acc[1],acc[2]};
+   status.accVertical={std::min(1.f,std::abs(acc[0]+acc[1])),std::clamp(-acc[2],-1.f,1.f)};
   }
  }
  auto aim=virtual_remote?virtual_remote->update_virtual_aim():WiimoteController::VirtualAim{};

@@ -129,6 +129,13 @@ public:
 		m_accMagnitude = sqrtf(m_acc[0] * m_acc[0] + m_acc[1] * m_acc[1] + m_acc[2] * m_acc[2]);
 	}
 
+    void replaceAcceleration(const float acc[3], float speed)
+    {
+        for (int i=0; i<3; ++i) m_acc[i]=acc[i];
+        m_accMagnitude=std::hypot(m_acc[0],m_acc[1],m_acc[2]);
+        m_accAcceleration=speed;
+    }
+
     void applyWiimoteOrientation(bool sideways, bool pitch, bool roll, bool yaw)
     {
         if (!sideways && !pitch && !roll && !yaw) return;

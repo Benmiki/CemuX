@@ -4,6 +4,7 @@
 #include "Cafe/HW/Latte/Core/LatteOverlay.h"
 #ifdef HAS_SDL
 #include <SDL3/SDL_gamepad.h>
+#include "input/api/SDL/SDLController.h"
 #endif
 #include "input/api/Wiimote/NativeWiimoteController.h"
 
@@ -249,6 +250,10 @@ std::shared_ptr<ControllerBase> WiimoteController::virtual_sensor() const
 MotionSample WiimoteController::virtual_report_sample(const std::shared_ptr<ControllerBase>& source) const
 {
  auto sample=source->get_motion_sample();
+#ifdef HAS_SDL
+ if (auto sdl=std::dynamic_pointer_cast<SDLController>(source))
+     sample=sdl->get_virtual_remote_motion_sample();
+#endif
  auto flags=corrections();
  sample.applyWiimoteOrientation(sideways(),flags&1,flags&2,flags&4);
  return sample;

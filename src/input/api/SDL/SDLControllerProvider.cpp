@@ -113,6 +113,18 @@ MotionSample SDLControllerProvider::motion_sample(SDL_JoystickID diid)
 	return (it != s_motion_states.end()) ? it->second.data : MotionSample{};
 }
 
+MotionSample SDLControllerProvider::virtual_remote_motion_sample(SDL_JoystickID diid)
+{
+	std::shared_lock lock(s_mutex);
+	auto it = s_motion_states.find(diid);
+	if (it == s_motion_states.end()) return {};
+	auto sample = it->second.data;
+	const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+	const auto reading = it->second.remoteAcceleration.read(now);
+	if (reading.valid) sample.replaceAcceleration(reading.acc.data(), reading.speed);
+	return sample;
+}
+
 void SDLControllerProvider::InitSDL()
 {
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -233,6 +245,8 @@ void SDLControllerProvider::HandleSDLEvent(SDL_Event& event)
 				tracking.acc[1] = -event.gsensor.data[1] / 9.81f;
 				tracking.acc[2] = -event.gsensor.data[2] / 9.81f;
 				tracking.hasAcc = true;
+				const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+				state.remoteAcceleration.push(now, {tracking.acc.x, -tracking.acc.y, -tracking.acc.z});
 			}
 			if (event.gsensor.sensor == SDL_SENSOR_GYRO)
 			{

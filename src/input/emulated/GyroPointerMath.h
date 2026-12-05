@@ -53,7 +53,7 @@ inline bool edgeVisible(const Aim& aim, VirtualPointerMath::Point displayed) {
 }
 // Avoid exact +/-1 in the high-level report; some games use strict bounds.
 inline float reportCoordinate(float v, bool holdEdges=false) {
-    const float margin = holdEdges ? .015f : .001f;
+    const float margin = holdEdges ? .035f : .001f;
     return std::clamp(v, margin, 1.f-margin);
 }
 // With edge hold enabled, crossing the virtual screen rectangle is not a

@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL3/SDL_joystick.h>
 #include "input/motion/MotionHandler.h"
+#include "input/motion/VirtualRemoteAcceleration.h"
 #include "input/api/ControllerProvider.h"
 
 static bool operator==(const SDL_GUID& g1, const SDL_GUID& g2)
@@ -23,6 +24,7 @@ public:
 	int get_index(size_t guid_index, const SDL_GUID& guid) const;
 
 	MotionSample motion_sample(SDL_JoystickID diid);
+	MotionSample virtual_remote_motion_sample(SDL_JoystickID diid);
 
 	// exposed for manual event handling on macOS
 #if BOOST_OS_MACOS
@@ -60,6 +62,7 @@ private:
 	{
 		WiiUMotionHandler handler;
 		MotionSample data;
+		VirtualRemoteAcceleration remoteAcceleration;
 		MotionInfoTracking tracking;
 
 		MotionState() = default;
