@@ -152,6 +152,7 @@ void WiimoteController::load(const pugi::xml_node& node)
  set_correct_motion_axes(node.child("correct_motion_axes").text().as_bool(true));
  set_corrections(node.child("gyro_corrections").text().as_uint(0));
  set_pointer_speed(node.child("gyro_speed").text().as_int(100));
+ set_pointer_deadzone(node.child("gyro_pointer_deadzone").text().as_int(0));
 
 	if (const auto value = node.child("device_type"))
 		m_device_type = ConvertString<WPADDeviceType>(value.child_value());
@@ -165,6 +166,7 @@ void WiimoteController::save(pugi::xml_node& node)
  node.append_child("correct_motion_axes").text().set(correct_motion_axes());
  node.append_child("gyro_corrections").text().set(corrections());
  node.append_child("gyro_speed").text().set(pointer_speed());
+ node.append_child("gyro_pointer_deadzone").text().set(pointer_deadzone());
 
 	node.append_child("device_type").append_child(pugi::node_pcdata).set_value(fmt::format("{}", (int)m_device_type).c_str());
 }
@@ -269,14 +271,17 @@ WiimoteController::VirtualAim WiimoteController::update_virtual_aim(bool kpad)
 #endif
  if(m_recenter.exchange(false) || (center&&!m_center_held) || m_sensor.lock()!=source) m_ready=false;
  m_sensor=source; m_center_held=center;
- float q[4]{}; source->get_motion_sample().getQuaternion(q);
+ auto sample=source->get_motion_sample();
+ float q[4]{}; sample.getQuaternion(q);
  GyroPointerMath::Quaternion pose{q[0],q[1],q[2],q[3]};
  if(!GyroPointerMath::normalize(pose)) return {true,false,m_aim,m_aim};
  auto now=std::chrono::steady_clock::now();
  float dt=std::clamp(std::chrono::duration<float>(now-m_aim_time).count(),0.f,.05f); m_aim_time=now;
- if(!m_ready) {m_center=pose; m_ready=true; m_aim=m_last_kpad_aim={.5f,.5f}; return {true,true,m_aim,m_aim};}
+ if(!m_ready) {m_center=pose; m_pointer_filter.reset(pose,pointer_deadzone()); m_ready=true; m_aim=m_last_kpad_aim={.5f,.5f}; return {true,true,m_aim,m_aim};}
+ float gyro[3]{}; sample.getGyrometer(gyro);
+ const auto pointer_pose=m_pointer_filter.update(pose,{gyro[0],gyro[1],gyro[2]},pointer_deadzone());
  auto flags=corrections();
- auto aim=GyroPointerMath::project(m_center,pose,pointer_speed(),pointer_speed(),flags&8,flags&16);
+ auto aim=GyroPointerMath::project(m_center,pointer_pose,pointer_speed(),pointer_speed(),flags&8,flags&16);
  auto previous=m_last_kpad_aim;
  m_aim+=(glm::vec2(aim.point.x,aim.point.y)-m_aim)*(1.f-std::exp(-dt/.025f));
  if(kpad) m_last_kpad_aim=m_aim;

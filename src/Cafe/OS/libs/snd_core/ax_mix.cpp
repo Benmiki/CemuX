@@ -4,6 +4,8 @@
 #include "Cafe/HW/MMU/MMU.h"
 #include "config/ActiveSettings.h"
 #include "Cafe/OS/libs/snd_core/AxRemotePcm.h"
+#include "Cafe/OS/libs/snd_core/WiiPartyUVoiceGain.h"
+#include <atomic>
 
 void mic_updateOnAXFrame();
 
@@ -633,8 +635,22 @@ namespace snd_core
 		}
 	}
 
-	sint32 AXVoiceMix_MergeInto(float* inputSamples, float* outputSamples, sint32 sampleCount, AXCHMIX_DEPR* mix, sint16 deltaI)
+	sint32 AXVoiceMix_MergeInto(float* inputSamples, float* outputSamples, sint32 sampleCount, AXCHMIX_DEPR* mix, sint16 deltaI, bool boundedGain)
 	{
+		if (boundedGain && deltaI != 0)
+		{
+			WiiPartyUVoiceGain::Ramp ramp{_swapEndianU16(mix->vol), deltaI};
+			for (sint32 i = 0; i < sampleCount; i++)
+				outputSamples[i] += inputSamples[i] * ramp.Step();
+			mix->vol = _swapEndianU16(ramp.Value());
+			if (ramp.clamped)
+			{
+				static std::atomic_bool reported{false};
+				if (!reported.exchange(true, std::memory_order_relaxed))
+					cemuLog_log(LogType::Force, "Wii Party U: AX channel gain ramp saturated instead of wrapping");
+			}
+			return ramp.Value();
+		}
 		float vol = (float)_swapEndianU16(mix->vol) / (float)0x8000;
 		if (deltaI != 0)
 		{
@@ -662,10 +678,25 @@ namespace snd_core
 	float __AXMixBufferDRC[2 * AX_SAMPLES_MAX * AX_DRC_CHANNEL_COUNT * AX_BUS_COUNT];
 	float __AXMixBufferRMT[4 * AX_BUS_COUNT * AX_SAMPLES_MAX];
 
-	void AXVoiceMix_ApplyADSR(AXVPBInternal_t* internalShadowCopy, float* sampleData, sint32 sampleCount)
+	void AXVoiceMix_ApplyADSR(AXVPBInternal_t* internalShadowCopy, float* sampleData, sint32 sampleCount, bool boundedGain)
 	{
 		uint16 volume = internalShadowCopy->veVolume;
 		sint16 volumeDelta = (sint16)internalShadowCopy->veDelta;
+		if (boundedGain && volumeDelta != 0)
+		{
+			// Preserve the existing AX envelope's two-unit delta rate.
+			WiiPartyUVoiceGain::Ramp ramp{volume, static_cast<int32_t>(volumeDelta) * 2};
+			for (sint32 i = 0; i < sampleCount; i++)
+				sampleData[i] *= ramp.Step();
+			internalShadowCopy->veVolume = ramp.Value();
+			if (ramp.clamped)
+			{
+				static std::atomic_bool reported{false};
+				if (!reported.exchange(true, std::memory_order_relaxed))
+					cemuLog_log(LogType::Force, "Wii Party U: AX voice envelope saturated instead of wrapping");
+			}
+			return;
+		}
 		if (volume == 0x8000 && volumeDelta == 0)
 			return;
 		float volumeScaler = (float)volume / 32768.0f;
@@ -765,7 +796,7 @@ namespace snd_core
 		internalShadowCopy->lpf.yn1 = (uint16)_swapEndianS16((sint16)(prevSample / 256.0f * 32767.0f));
 	}
 
-	void AXVoiceMix_MixRemote(AXVPBInternal_t* voice, float* samples, sint32 count, sint32 stride)
+	void AXVoiceMix_MixRemote(AXVPBInternal_t* voice, float* samples, sint32 count, sint32 stride, bool boundedGain)
 	{
 		if (!voice->reserved148_voiceRmtOn) return;
 		for (unsigned remote = 0; remote < 4; ++remote)
@@ -774,12 +805,12 @@ namespace snd_core
 				const auto index = remote * AX_BUS_COUNT + bus;
 				if ((_swapEndianU16(voice->deviceMixMaskRMT[index]) & 3) == 0) continue;
 				auto* mix = voice->deviceMixRMT + index;
-				AXVoiceMix_MergeInto(samples, __AXMixBufferRMT + index * stride, count, mix, _swapEndianS16(mix->delta));
+				AXVoiceMix_MergeInto(samples, __AXMixBufferRMT + index * stride, count, mix, _swapEndianS16(mix->delta), boundedGain);
 			}
 	}
 
 	// mix audio generated from voice into main bus and aux buses
-	void AXVoiceMix_MixIntoBuses(AXVPBInternal_t* internalShadowCopy, float* sampleData, sint32 sampleCount, sint32 samplesPerFrame)
+	void AXVoiceMix_MixIntoBuses(AXVPBInternal_t* internalShadowCopy, float* sampleData, sint32 sampleCount, sint32 samplesPerFrame, bool boundedGain)
 	{
 		// TV mixing
 		for (sint32 busIndex = 0; busIndex < AX_BUS_COUNT; busIndex++)
@@ -794,7 +825,7 @@ namespace snd_core
 				}
 				AXCHMIX_DEPR* mix = internalShadowCopy->deviceMixTV + channel * 4 + busIndex;
 				float* output = __AXMixBufferTV + (busIndex * 6 + channel) * samplesPerFrame;
-				AXVoiceMix_MergeInto(sampleData, output, sampleCount, mix, _swapEndianS16(mix->delta));
+				AXVoiceMix_MergeInto(sampleData, output, sampleCount, mix, _swapEndianS16(mix->delta), boundedGain);
 				internalShadowCopy->reserved1E8[busIndex*AX_TV_CHANNEL_COUNT + channel] = mix->vol;
 			}
 		}
@@ -812,11 +843,11 @@ namespace snd_core
 				}
 				AXCHMIX_DEPR* mix = internalShadowCopy->deviceMixDRC + channel * 4 + busIndex;
 				float* output = __AXMixBufferDRC + (busIndex * AX_DRC_CHANNEL_COUNT + channel) * samplesPerFrame;
-				AXVoiceMix_MergeInto(sampleData, output, sampleCount, mix, _swapEndianS16(mix->delta));
+				AXVoiceMix_MergeInto(sampleData, output, sampleCount, mix, _swapEndianS16(mix->delta), boundedGain);
 			}
 		}
 
-		AXVoiceMix_MixRemote(internalShadowCopy, sampleData, sampleCount, samplesPerFrame);
+		AXVoiceMix_MixRemote(internalShadowCopy, sampleData, sampleCount, samplesPerFrame, boundedGain);
 	}
 
 	void AXMix_ProcessVoices(AXVPBInternal_t* firstVoice)
@@ -827,13 +858,14 @@ namespace snd_core
 		AXVPBInternal_t* internalVoice = firstVoice;
 		cemu_assert_debug(sndGeneric.initParam.frameLength == 0);
 		float tmpSampleBuffer[AX_SAMPLES_MAX];
+		const bool boundedGain = WiiPartyUVoiceGain::Enabled(CafeSystem::GetForegroundTitleId());
 		while (internalVoice)
 		{
 			AXVoiceMix_DecodeSamples(internalVoice, tmpSampleBuffer, sampleCount);
-			AXVoiceMix_ApplyADSR(internalVoice, tmpSampleBuffer, sampleCount);
+			AXVoiceMix_ApplyADSR(internalVoice, tmpSampleBuffer, sampleCount, boundedGain);
 			AXVoiceMix_ApplyBiquad(internalVoice, tmpSampleBuffer, sampleCount);
 			AXVoiceMix_ApplyLowPass(internalVoice, tmpSampleBuffer, sampleCount);
-			AXVoiceMix_MixIntoBuses(internalVoice, tmpSampleBuffer, sampleCount, sampleCount);
+			AXVoiceMix_MixIntoBuses(internalVoice, tmpSampleBuffer, sampleCount, sampleCount, boundedGain);
 			// next
 			internalVoice = internalVoice->nextToProcess.GetPtr();
 		}

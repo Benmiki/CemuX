@@ -555,6 +555,52 @@ namespace snd_core
 		}
 	}
 
+	// Narrow, read-only trace of the two synchronized sample sizes seen in
+	// the Highway Rollers capture. Never identify by a session memory address.
+	// This is diagnostic only: a size match is not proof of a dolphin sound.
+	static void TraceWiiPartyUSpatialVoice(const AXVPB* vpb, uint32 sync,
+		const AXVPBInternal_t* guest, const AXVPBInternal_t* mixed)
+	{
+		constexpr uint32 relevantFlags = AX_SYNCFLAG_VE | AX_SYNCFLAG_VEDELTA |
+			AX_SYNCFLAG_DEVICEMIX | AX_SYNCFLAG_DEVICEMIXMASK |
+			AX_SYNCFLAG_PLAYBACKSTATE | AX_SYNCFLAG_OFFSETS;
+		if ((sync & relevantFlags) == 0)
+			return;
+		const uint32 end = _swapEndianU32(vpb->offsets.endOffset);
+		if ((end != 0x8932 && end != 0x108ef) ||
+			_swapEndianU16(vpb->offsets.format) != AX_FORMAT_ADPCM)
+			return;
+		const auto title = CafeSystem::GetForegroundTitleId();
+		if (title != 0x0005000010137d00ull && title != 0x0005000010137e00ull)
+			return;
+		// AXIst is the sole writer; avoid making a huge audio API log.
+		static uint32 lines = 0;
+		if (lines >= 2400)
+			return;
+		++lines;
+		const auto tvGain = [](const AXVPBInternal_t* voice, int channel, int bus) {
+			return _swapEndianU16(voice->deviceMixTV[channel * AX_BUS_COUNT + bus].vol);
+		};
+		const auto tvDelta = [](const AXVPBInternal_t* voice, int channel, int bus) {
+			return _swapEndianS16(voice->deviceMixTV[channel * AX_BUS_COUNT + bus].delta);
+		};
+		uint16 auxPeak = 0;
+		for (int c = 0; c < AX_TV_CHANNEL_COUNT; ++c)
+			for (int bus = 1; bus < AX_BUS_COUNT; ++bus)
+				auxPeak = std::max<uint16>(auxPeak, tvGain(mixed,c,bus));
+		cemuLog_log(LogType::Force,
+			"WPU-SPATIAL sample={:x} base={:08x} voice={} state={} flags={:x} reqVE={} reqDelta={} mixVE={} mixDelta={} reqLR={}/{} mixLR={}/{} mixLRdelta={}/{} mainRest={}/{}/{}/{} auxPeak={} mask={:x}",
+			end, _swapEndianU32(vpb->offsets.samples), static_cast<uint32>(vpb->index),
+			_swapEndianU16(mixed->playbackState), sync,
+			static_cast<uint16>(guest->veVolume), static_cast<sint16>(guest->veDelta),
+			static_cast<uint16>(mixed->veVolume), static_cast<sint16>(mixed->veDelta),
+			tvGain(guest,0,0), tvGain(guest,1,0),
+			tvGain(mixed,0,0), tvGain(mixed,1,0),
+			tvDelta(mixed,0,0), tvDelta(mixed,1,0),
+			tvGain(mixed,2,0), tvGain(mixed,3,0), tvGain(mixed,4,0), tvGain(mixed,5,0),
+			auxPeak, _swapEndianU16(mixed->deviceMixMaskTV[0]));
+	}
+
 	void AXIst_SyncSingleVPB(AXVPB* vpb)
 	{
 		uint32 index = vpb->index;
@@ -801,6 +847,7 @@ namespace snd_core
 			// AXSetVoiceRmtSrc
 		}
 		// other flags todo: 0x10000000, 0x20000000, 0x40000000 for RmtIIR
+		TraceWiiPartyUSpatialVoice(vpb, sync, internalVPB, internalShadowCopy);
 	}
 
 	void AXIst_SyncVPB(AXVPBInternal_t** lastProcessedDSPShadowCopy, AXVPBInternal_t** lastProcessedPPCShadowCopy)

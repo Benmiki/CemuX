@@ -14,6 +14,64 @@ inline Vec rotate(Quaternion q, Vec v) {
     const Vec t{2*(q.y*v.z-q.z*v.y),2*(q.z*v.x-q.x*v.z),2*(q.x*v.y-q.y*v.x)};
     return {v.x+q.w*t.x+q.y*t.z-q.z*t.y,v.y+q.w*t.y+q.z*t.x-q.x*t.z,v.z+q.w*t.z+q.x*t.y-q.y*t.x};
 }
+// Only the virtual pointer uses this state. All game motion reports retain the
+// original SDL sample. Threshold units are tenths of a degree per second.
+inline constexpr int maxDeadzone=50;
+inline constexpr int clampDeadzone(int value) { return std::clamp(value,0,maxDeadzone); }
+inline Quaternion multiply(Quaternion a, Quaternion b) {
+    return {a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z,
+            a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+            a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+            a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w};
+}
+inline Quaternion conjugate(Quaternion q) { return {q.w,-q.x,-q.y,-q.z}; }
+struct DeadzoneFilter {
+    Quaternion previous{}, filtered{};
+    int setting=0;
+    bool moving=false;
+
+    void reset(Quaternion pose, int level=0) {
+        previous=filtered=pose;
+        setting=clampDeadzone(level);
+        moving=false;
+    }
+
+    // pose is the normalized, fused SDL quaternion; gyro is radians/second.
+    Quaternion update(Quaternion pose, Vec gyro, int level) {
+        level=clampDeadzone(level);
+        if (level==0) {
+            // Exactly the previous absolute pointer path when disabled.
+            reset(pose);
+            return pose;
+        }
+        if (setting==0) {
+            reset(pose,level);
+            return pose;
+        }
+        if (setting!=level) {
+            setting=level;
+            moving=false;
+        }
+        const float angularSpeed=std::hypot(gyro.x,gyro.y,gyro.z);
+        const float threshold=level*(.1f*3.14159265358979323846f/180.f);
+        auto delta=multiply(conjugate(previous),pose);
+        previous=pose; // discard idle drift rather than replay it later
+        if (!normalize(delta)) return filtered;
+        // A meaningful pose step can have occurred between report polls
+        // (e.g. a brief flick whose current gyro reading is already quiet).
+        // Recover those steps without letting tiny idle drift through.
+        const float stepAngle=2.f*std::atan2(std::hypot(delta.x,delta.y,delta.z),std::abs(delta.w));
+        constexpr float quickStep=.5f*3.14159265358979323846f/180.f;
+        const bool active=std::isfinite(angularSpeed) &&
+            (angularSpeed>=(moving?.7f:1.f)*threshold || stepAngle>=quickStep);
+        moving=active;
+        if (active) {
+            auto next=multiply(filtered,delta);
+            if (normalize(next)) filtered=next;
+        }
+        return filtered;
+    }
+};
 struct Aim { VirtualPointerMath::Point point{.5f,.5f}; bool visible=false; VirtualPointerMath::Point horizon{1.f,0.f}; VirtualPointerMath::Point raw{.5f,.5f}; bool forward=false; };
 // Cemu's SDL fusion frame has world +Z aligned with gravity (DOWN).
 // The controller's top edge is local +Z, face normal is local -Y.

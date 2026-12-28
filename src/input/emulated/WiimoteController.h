@@ -96,15 +96,19 @@ public:
  void set_corrections(unsigned flags) { m_corrections=flags & 31u; }
  int pointer_speed() const { return m_speed.load(); }
  void set_pointer_speed(int speed) { m_speed=std::clamp(speed,25,300); }
+ int pointer_deadzone() const { return m_pointer_deadzone.load(); }
+ void set_pointer_deadzone(int value) { m_pointer_deadzone=GyroPointerMath::clampDeadzone(value); }
 private:
  std::atomic<bool> m_gyro_pointer{true}, m_correct_axes{true}, m_sideways{false}, m_recenter{true};
  std::atomic<bool> m_hold_edges{true};
  std::atomic<unsigned> m_corrections{0};
  std::atomic<int> m_speed{100};
+ std::atomic<int> m_pointer_deadzone{0};
  std::mutex m_aim_mutex;
  bool m_center_held=false, m_toggle_held=false, m_ready=false;
  std::weak_ptr<ControllerBase> m_sensor;
  GyroPointerMath::Quaternion m_center{};
+ GyroPointerMath::DeadzoneFilter m_pointer_filter{};
  glm::vec2 m_aim{.5f,.5f}, m_last_kpad_aim{.5f,.5f};
  std::chrono::steady_clock::time_point m_aim_time{};
 	WPADDeviceType m_device_type = kWAPDevCore;
