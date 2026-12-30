@@ -153,6 +153,7 @@ void WiimoteController::load(const pugi::xml_node& node)
  set_corrections(node.child("gyro_corrections").text().as_uint(0));
  set_pointer_speed(node.child("gyro_speed").text().as_int(100));
  set_pointer_deadzone(node.child("gyro_pointer_deadzone").text().as_int(0));
+ set_motion_sensitivity(node.child("motion_sensitivity_percent").text().as_int(WiimoteMotionSensitivity::normal));
 
 	if (const auto value = node.child("device_type"))
 		m_device_type = ConvertString<WPADDeviceType>(value.child_value());
@@ -167,6 +168,7 @@ void WiimoteController::save(pugi::xml_node& node)
  node.append_child("gyro_corrections").text().set(corrections());
  node.append_child("gyro_speed").text().set(pointer_speed());
  node.append_child("gyro_pointer_deadzone").text().set(pointer_deadzone());
+ node.append_child("motion_sensitivity_percent").text().set(motion_sensitivity());
 
 	node.append_child("device_type").append_child(pugi::node_pcdata).set_value(fmt::format("{}", (int)m_device_type).c_str());
 }
@@ -254,7 +256,13 @@ MotionSample WiimoteController::virtual_report_sample(const std::shared_ptr<Cont
  auto sample=source->get_motion_sample();
 #ifdef HAS_SDL
  if (auto sdl=std::dynamic_pointer_cast<SDLController>(source))
+ {
      sample=sdl->get_virtual_remote_motion_sample();
+     // WPAD/KPAD get this boosted copy; update_virtual_aim still reads the
+     // original sensor sample, so changing sensitivity cannot move the pointer.
+     if (sdl->use_motion())
+         sample=WiimoteMotionSensitivity::apply(sample,motion_sensitivity());
+ }
 #endif
  auto flags=corrections();
  sample.applyWiimoteOrientation(sideways(),flags&1,flags&2,flags&4);

@@ -599,6 +599,12 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
    float acc[3]; motion.getAccelerometer(acc);
    status.acc={acc[0],acc[1],acc[2]};
    status.accVertical={std::min(1.f,std::abs(acc[0]+acc[1])),std::clamp(-acc[2],-1.f,1.f)};
+   // With corrected axes disabled, keep stock KPAD gyro signs/units but
+   // still let the separate motion sensitivity control amplify swings.
+   if (is_mpls_attached() && virtual_remote->motion_sensitivity() != WiimoteMotionSensitivity::normal) {
+    float gyroChange[3]{}; motion.getKPADGyroChange(gyroChange);
+    status.mpls.mpls={gyroChange[0],gyroChange[1],gyroChange[2]};
+   }
   }
  }
  auto aim=virtual_remote?virtual_remote->update_virtual_aim():WiimoteController::VirtualAim{};

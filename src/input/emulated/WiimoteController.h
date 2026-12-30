@@ -2,6 +2,7 @@
 
 #include "input/emulated/WPADController.h"
 #include "input/emulated/GyroPointerMath.h"
+#include "input/emulated/WiimoteMotionSensitivity.h"
 #include <algorithm>
 #include <chrono>
 #include <atomic>
@@ -98,12 +99,15 @@ public:
  void set_pointer_speed(int speed) { m_speed=std::clamp(speed,25,300); }
  int pointer_deadzone() const { return m_pointer_deadzone.load(); }
  void set_pointer_deadzone(int value) { m_pointer_deadzone=GyroPointerMath::clampDeadzone(value); }
+ int motion_sensitivity() const { return m_motion_sensitivity.load(); }
+ void set_motion_sensitivity(int value) { m_motion_sensitivity=WiimoteMotionSensitivity::clampPercent(value); }
 private:
  std::atomic<bool> m_gyro_pointer{true}, m_correct_axes{true}, m_sideways{false}, m_recenter{true};
  std::atomic<bool> m_hold_edges{true};
  std::atomic<unsigned> m_corrections{0};
  std::atomic<int> m_speed{100};
  std::atomic<int> m_pointer_deadzone{0};
+ std::atomic<int> m_motion_sensitivity{WiimoteMotionSensitivity::normal};
  std::mutex m_aim_mutex;
  bool m_center_held=false, m_toggle_held=false, m_ready=false;
  std::weak_ptr<ControllerBase> m_sensor;

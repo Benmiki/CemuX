@@ -64,8 +64,10 @@ WiimoteInputPanel::WiimoteInputPanel(wxWindow* parent)
  m_gyro=new wxCheckBox(this,wxID_ANY,"Gyro pointer (SDL)"); m_gyro->SetValue(true); m_gyro->SetToolTip("Use the SDL controller gyro directly as a Wii Remote IR pointer. Enable motion in controller settings for acceleration and MotionPlus.");
  gyro_row->Add(m_gyro,0,wxALL|wxALIGN_CENTER_VERTICAL,3);
  gyro_row->Add(new wxStaticText(this,wxID_ANY,"R3: center | L3: sideways"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
- gyro_row->Add(new wxStaticText(this,wxID_ANY,"Sensitivity"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
- m_gyro_speed=new wxSlider(this,wxID_ANY,100,25,300); gyro_row->Add(m_gyro_speed,1,wxALL|wxEXPAND,3);
+ gyro_row->Add(new wxStaticText(this,wxID_ANY,"IR speed"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ m_gyro_speed=new wxSlider(this,wxID_ANY,100,25,300);
+ m_gyro_speed->SetToolTip("IR pointer aiming speed only. Does not amplify shake or swing gestures.");
+ gyro_row->Add(m_gyro_speed,1,wxALL|wxEXPAND,3);
  main_sizer->Add(gyro_row,0,wxEXPAND);
  auto* deadzone_row=new wxBoxSizer(wxHORIZONTAL);
  deadzone_row->Add(new wxStaticText(this,wxID_ANY,"Gyro pointer deadzone"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
@@ -81,6 +83,22 @@ WiimoteInputPanel::WiimoteInputPanel(wxWindow* parent)
          wiimote->set_pointer_deadzone(m_gyro_deadzone->GetValue());
  });
  main_sizer->Add(deadzone_row,0,wxEXPAND);
+ auto* motion_row=new wxBoxSizer(wxHORIZONTAL);
+ motion_row->Add(new wxStaticText(this,wxID_ANY,"Motion / shake sensitivity"),0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ m_motion_sensitivity=new wxSlider(this,wxID_ANY,WiimoteMotionSensitivity::normal,WiimoteMotionSensitivity::minimum,WiimoteMotionSensitivity::maximum);
+ m_motion_sensitivity->SetLineSize(5);
+ m_motion_sensitivity->SetPageSize(25);
+ m_motion_sensitivity->SetToolTip("Amplify acceleration and gyro velocity for SDL Wii Remote swings and shakes. 100% is unchanged; try 150-200%. Does not affect the pointer or static tilt. Enable Use motion in controller settings.");
+ motion_row->Add(m_motion_sensitivity,1,wxALL|wxEXPAND,3);
+ m_motion_sensitivity_value=new wxStaticText(this,wxID_ANY,"100%");
+ m_motion_sensitivity_value->SetMinSize(m_motion_sensitivity_value->GetBestSize());
+ motion_row->Add(m_motion_sensitivity_value,0,wxALL|wxALIGN_CENTER_VERTICAL,3);
+ m_motion_sensitivity->Bind(wxEVT_SLIDER,[this](wxCommandEvent&){
+     update_motion_sensitivity_label();
+     if(auto wiimote=m_deadzone_controller.lock())
+         wiimote->set_motion_sensitivity(m_motion_sensitivity->GetValue());
+ });
+ main_sizer->Add(motion_row,0,wxEXPAND);
  m_hold_edges=new wxCheckBox(this,wxID_ANY,"Keep gyro pointer visible at edges");
  m_hold_edges->SetValue(true);
  m_hold_edges->SetToolTip("Keep the virtual IR pointer visible when aiming beyond screen edges. Disable for normal off-screen tracking loss.");
@@ -286,6 +304,11 @@ void WiimoteInputPanel::update_deadzone_label()
     m_deadzone_value->SetLabel(wxString::Format("%.1f deg/s",m_gyro_deadzone->GetValue()/10.0));
 }
 
+void WiimoteInputPanel::update_motion_sensitivity_label()
+{
+    m_motion_sensitivity_value->SetLabel(wxString::Format("%d%%",m_motion_sensitivity->GetValue()));
+}
+
 void WiimoteInputPanel::on_timer(const EmulatedControllerPtr& emulated_controller, const ControllerPtr& controller)
 {
 	update_speaker_controls(controller);
@@ -300,6 +323,7 @@ void WiimoteInputPanel::on_timer(const EmulatedControllerPtr& emulated_controlle
         wiimote->set_correct_motion_axes(m_correct_axes->GetValue());
         wiimote->set_pointer_speed(m_gyro_speed->GetValue());
         wiimote->set_pointer_deadzone(m_gyro_deadzone->GetValue());
+        wiimote->set_motion_sensitivity(m_motion_sensitivity->GetValue());
         unsigned flags=0; for(unsigned i=0;i<5;++i) if(m_invert[i]->GetValue()) flags|=1u<<i;
         wiimote->set_corrections(flags);
 	}
@@ -327,6 +351,8 @@ void WiimoteInputPanel::load_controller(const EmulatedControllerPtr& emulated_co
         m_hold_edges->SetValue(wiimote->hold_pointer_edges());
         m_gyro_deadzone->SetValue(wiimote->pointer_deadzone());
         update_deadzone_label();
+        m_motion_sensitivity->SetValue(wiimote->motion_sensitivity());
+        update_motion_sensitivity_label();
         m_gyro->SetValue(wiimote->gyro_pointer()); m_correct_axes->SetValue(wiimote->correct_motion_axes()); m_gyro_speed->SetValue(wiimote->pointer_speed());
         for(unsigned i=0;i<5;++i) m_invert[i]->SetValue((wiimote->corrections()&(1u<<i))!=0);
 	}

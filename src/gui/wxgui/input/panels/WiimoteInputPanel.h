@@ -27,9 +27,12 @@ private:
  wxCheckBox* m_invert[5];
  wxSlider* m_gyro_speed;
  wxSlider* m_gyro_deadzone;
+ wxSlider* m_motion_sensitivity;
+ wxStaticText* m_motion_sensitivity_value;
  wxStaticText* m_deadzone_value;
  std::weak_ptr<WiimoteController> m_deadzone_controller;
  void update_deadzone_label();
+ void update_motion_sensitivity_label();
 
 	WPADDeviceType m_device_type = kWAPDevCore;
 	void set_active_device_type(WPADDeviceType type);
